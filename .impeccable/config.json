@@ -1,0 +1,14 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "overused-font",
+        "value": "inter",
+        "createdAt": "2026-12-19T20:01:35.805Z",
+        "reason": "Inter is the PRD-specified UI font (bundled locally) as a neutral stand-in for Paytm's own typeface, which the brand source does not publish; chosen in the build plan, not by default"
+      }
+    ]
+  }
+}

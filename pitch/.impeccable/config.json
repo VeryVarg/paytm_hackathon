@@ -1,0 +1,14 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "overused-font",
+        "value": "inter",
+        "createdAt": "2026-12-19T19:54:02.799Z",
+        "reason": "PRD section 18 decisions log records Inter as a user decision for the prototype; not changed this session"
+      }
+    ]
+  }
+}

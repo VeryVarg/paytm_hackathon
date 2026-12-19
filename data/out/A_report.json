@@ -1,0 +1,47 @@
+{
+  "dataset": "A",
+  "seconds": 0.7,
+  "stores": 400,
+  "fired": {
+    "T1": 35,
+    "T10": 16,
+    "T11": 21,
+    "T12": 13,
+    "T13": 21,
+    "T14": 25,
+    "T19": 36,
+    "T2": 43,
+    "T20": 16,
+    "T21": 283,
+    "T3": 21,
+    "T4": 44,
+    "T5": 103,
+    "T8": 20,
+    "T9": 15
+  },
+  "shown": {
+    "T10": 15,
+    "T12": 13,
+    "T21": 283,
+    "T5": 103,
+    "T9": 15
+  },
+  "guardrail_drops": [],
+  "guardrail_drop_count": 0,
+  "exported_stores": 400,
+  "stores_with_no_cards": 82,
+  "featured": [
+    {
+      "store_id": "A-0040",
+      "label": "Rush hours"
+    },
+    {
+      "store_id": "A-0301",
+      "label": "Festival prep"
+    },
+    {
+      "store_id": "A-0056",
+      "label": "Low average payment"
+    }
+  ]
+}

@@ -1,0 +1,48 @@
+{
+  "dataset": "C",
+  "seconds": 2.3,
+  "stores": 1500,
+  "fired": {
+    "T1": 122,
+    "T10": 71,
+    "T11": 53,
+    "T12": 43,
+    "T13": 46,
+    "T14": 59,
+    "T15": 563,
+    "T19": 207,
+    "T2": 59,
+    "T20": 133,
+    "T21": 884,
+    "T3": 36,
+    "T4": 64,
+    "T5": 290,
+    "T8": 83,
+    "T9": 51
+  },
+  "shown": {
+    "T10": 71,
+    "T12": 43,
+    "T21": 882,
+    "T5": 290,
+    "T9": 51
+  },
+  "guardrail_drops": [],
+  "guardrail_drop_count": 0,
+  "exported_stores": 30,
+  "stores_with_no_cards": 449,
+  "featured": [
+    {
+      "store_id": "C-0515",
+      "label": "Lapsed regulars"
+    },
+    {
+      "store_id": "C-0118",
+      "label": "Festival prep"
+    },
+    {
+      "store_id": "C-0439",
+      "label": "Rush hours"
+    }
+  ]
+}

@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#172B75">
+  <title>Kirana Insights</title>
+  <link rel="icon" type="image/png" href="assets/paytm-logo-tight.png">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="phone" id="phone">
+    <header class="app-header">
+      <h1 class="sr-only">Kirana Insights</h1>
+      <img class="brand-logo" src="assets/paytm-logo-tight.png" alt="Paytm" width="82" height="27">
+    </header>
+    <div id="live" class="sr-only" role="status" aria-live="polite"></div>
+    <main class="screen" id="screen">
+      <div class="placeholder"><strong>Loading insights…</strong>This takes a moment.</div>
+      <noscript><div class="placeholder"><strong>JavaScript is off</strong>Kirana Insights needs JavaScript to show your insights.</div></noscript>
+    </main>
+  </div>
+
+  <script src="lib.js"></script>
+  <!-- Embedded dataset A works when this file is opened by double-click. Others load only when a #d= link asks. A missing file is ignored. -->
+  <script src="data/dataset-A.js" onerror="void 0"></script>
+  <script src="app.js"></script>
+</body>
+</html>

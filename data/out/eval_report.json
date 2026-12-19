@@ -1,0 +1,268 @@
+{
+  "thresholds_hash": "f6637307f658",
+  "frozen_hash": "f6637307f658",
+  "exactness": {
+    "A": {
+      "checked": 1600,
+      "mismatches": 0,
+      "examples": []
+    },
+    "B": {
+      "checked": 120,
+      "mismatches": 0,
+      "examples": []
+    },
+    "C": {
+      "checked": 120,
+      "mismatches": 0,
+      "examples": []
+    }
+  },
+  "triggers": {
+    "dev": {
+      "T1": {
+        "planted": 113,
+        "fired": 151,
+        "tp": 45,
+        "precision": 0.3,
+        "recall": 0.4,
+        "verdict": "below target"
+      },
+      "T10": {
+        "planted": 99,
+        "fired": 84,
+        "tp": 77,
+        "precision": 0.92,
+        "recall": 0.78,
+        "verdict": "below target"
+      },
+      "T11": {
+        "planted": 58,
+        "fired": 82,
+        "tp": 58,
+        "precision": 0.71,
+        "recall": 1.0,
+        "verdict": "below target"
+      },
+      "T12": {
+        "planted": 67,
+        "fired": 51,
+        "tp": 46,
+        "precision": 0.9,
+        "recall": 0.69,
+        "verdict": "below target"
+      },
+      "T13": {
+        "planted": 54,
+        "fired": 59,
+        "tp": 54,
+        "precision": 0.92,
+        "recall": 1.0,
+        "verdict": "dev ok, holdout gap"
+      },
+      "T14": {
+        "planted": 63,
+        "fired": 72,
+        "tp": 54,
+        "precision": 0.75,
+        "recall": 0.86,
+        "verdict": "below target"
+      },
+      "T2": {
+        "planted": 70,
+        "fired": 82,
+        "tp": 45,
+        "precision": 0.55,
+        "recall": 0.64,
+        "verdict": "below target"
+      },
+      "T20": {
+        "planted": 195,
+        "fired": 123,
+        "tp": 97,
+        "precision": 0.79,
+        "recall": 0.5,
+        "verdict": "below target"
+      },
+      "T21": {
+        "planted": 1259,
+        "fired": 1048,
+        "tp": 981,
+        "precision": 0.94,
+        "recall": 0.78,
+        "verdict": "below target"
+      },
+      "T3": {
+        "planted": 64,
+        "fired": 43,
+        "tp": 28,
+        "precision": 0.65,
+        "recall": 0.44,
+        "verdict": "below target"
+      },
+      "T4": {
+        "planted": 77,
+        "fired": 89,
+        "tp": 53,
+        "precision": 0.6,
+        "recall": 0.69,
+        "verdict": "below target"
+      },
+      "T5": {
+        "planted": 340,
+        "fired": 329,
+        "tp": 329,
+        "precision": 1.0,
+        "recall": 0.97,
+        "verdict": "PASS"
+      },
+      "T8": {
+        "planted": 72,
+        "fired": 99,
+        "tp": 46,
+        "precision": 0.46,
+        "recall": 0.64,
+        "verdict": "below target"
+      },
+      "T9": {
+        "planted": 79,
+        "fired": 90,
+        "tp": 79,
+        "precision": 0.88,
+        "recall": 1.0,
+        "verdict": "PASS"
+      }
+    },
+    "holdout": {
+      "T1": {
+        "planted": 43,
+        "fired": 50,
+        "tp": 16,
+        "precision": 0.32,
+        "recall": 0.37
+      },
+      "T10": {
+        "planted": 47,
+        "fired": 32,
+        "tp": 28,
+        "precision": 0.88,
+        "recall": 0.6
+      },
+      "T11": {
+        "planted": 20,
+        "fired": 24,
+        "tp": 20,
+        "precision": 0.83,
+        "recall": 1.0
+      },
+      "T12": {
+        "planted": 23,
+        "fired": 17,
+        "tp": 17,
+        "precision": 1.0,
+        "recall": 0.74
+      },
+      "T13": {
+        "planted": 17,
+        "fired": 22,
+        "tp": 17,
+        "precision": 0.77,
+        "recall": 1.0
+      },
+      "T14": {
+        "planted": 25,
+        "fired": 28,
+        "tp": 22,
+        "precision": 0.79,
+        "recall": 0.88
+      },
+      "T2": {
+        "planted": 31,
+        "fired": 34,
+        "tp": 21,
+        "precision": 0.62,
+        "recall": 0.68
+      },
+      "T20": {
+        "planted": 72,
+        "fired": 45,
+        "tp": 32,
+        "precision": 0.71,
+        "recall": 0.44
+      },
+      "T21": {
+        "planted": 501,
+        "fired": 401,
+        "tp": 373,
+        "precision": 0.93,
+        "recall": 0.74
+      },
+      "T3": {
+        "planted": 32,
+        "fired": 19,
+        "tp": 14,
+        "precision": 0.74,
+        "recall": 0.44
+      },
+      "T4": {
+        "planted": 38,
+        "fired": 46,
+        "tp": 30,
+        "precision": 0.65,
+        "recall": 0.79
+      },
+      "T5": {
+        "planted": 132,
+        "fired": 129,
+        "tp": 129,
+        "precision": 1.0,
+        "recall": 0.98
+      },
+      "T8": {
+        "planted": 30,
+        "fired": 44,
+        "tp": 19,
+        "precision": 0.43,
+        "recall": 0.63
+      },
+      "T9": {
+        "planted": 29,
+        "fired": 37,
+        "tp": 29,
+        "precision": 0.78,
+        "recall": 1.0
+      }
+    }
+  },
+  "family_sales_change": {
+    "dev": {
+      "planted": 182,
+      "fired": 233,
+      "tp": 115,
+      "precision": 0.49,
+      "recall": 0.63
+    },
+    "holdout": {
+      "planted": 72,
+      "fired": 84,
+      "tp": 46,
+      "precision": 0.55,
+      "recall": 0.64
+    }
+  },
+  "ranker": {
+    "detected_events": 278,
+    "shown_in_top3": 271,
+    "rate": 0.97,
+    "by_trigger": {
+      "T10": "102/107",
+      "T12": "63/63",
+      "T9": "106/108"
+    }
+  },
+  "guardrails": {
+    "cards_checked": 569,
+    "failures": 0,
+    "examples": []
+  }
+}

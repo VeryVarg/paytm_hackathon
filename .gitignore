@@ -1,0 +1,14 @@
+# Python virtual environment (328 MB, rebuild with: python3 -m venv .venv)
+.venv/
+
+# Raw synthetic data: 345 MB, over GitHub's 100 MB file limit.
+# Rebuild with: ./.venv/bin/python generator/generate.py all
+data/raw/
+
+# Local noise
+.DS_Store
+__pycache__/
+*.pyc
+node_modules/
+.env
+.env.*

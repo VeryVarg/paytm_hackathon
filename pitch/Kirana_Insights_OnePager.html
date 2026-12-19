@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Kirana Insights: One-Page Idea Proposal</title>
+<style>
+  @page { size: A4; margin: 11mm 13mm; }
+  * { box-sizing: border-box; }
+  body { font-family: -apple-system, "Helvetica Neue", Arial, sans-serif; font-size: 8.6pt; line-height: 1.32; color: #14171f; margin: 0; }
+  header { border-bottom: 2px solid #172B75; padding-bottom: 4px; margin-bottom: 5px; }
+  h1 { font-size: 15pt; margin: 0; color: #172B75; letter-spacing: -0.2px; }
+  .tag { font-size: 9.4pt; color: #3a4256; margin-top: 1px; }
+  .meta { font-size: 8.2pt; color: #3a4256; margin-top: 3px; }
+  .meta b { color: #172B75; }
+  h2 { font-size: 8.8pt; margin: 8px 0 2px; color: #172B75; text-transform: uppercase; letter-spacing: 0.5px; }
+  h2 span { color: #00a3d4; }
+  p { margin: 0 0 2px; }
+  ul { margin: 0; padding-left: 12px; }
+  li { margin: 0 0 1px; }
+  .box { background: #eef6fb; border-left: 3px solid #00BCF1; padding: 4px 7px; margin: 4px 0 5px; }
+  .note { font-size: 7.4pt; color: #5a6275; margin-top: 4px; border-top: 1px solid #d8dde6; padding-top: 2px; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 14px; }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>Kirana Insights</h1>
+  <div class="tag">An AI business analyst for every kirana on Paytm: three things to do this week to earn more, in plain Hinglish.</div>
+  <div class="meta"><b>1. Team —</b> <b>Team:</b> Team Trust &nbsp;·&nbsp; <b>Members:</b> Varun Garg, Senior Product Analyst @ Media.net</div>
+</header>
+
+<h2><span>2.</span> Customer and problem</h2>
+<p><b>Who:</b> Kirana owners who take UPI, an estimated 12–13M stores in India. <b>How they cope today:</b> they see a payment list and a settlement total, and decide stock, staffing and timing by gut. They have no analyst and will not read a dashboard. <b>What is broken:</b> nobody tells them why sales dipped, when their real rush is, which regulars have stopped coming, or how they compare with similar shops nearby. Paytm already holds the data. The missing piece is the analysis, delivered as short advice they can act on.</p>
+
+<h2><span>3.</span> The idea and where AI sits</h2>
+<p>Kirana Insights lives inside the Paytm for Business app. Every week it gives each owner the <b>top 3 actions ranked by rupee impact</b> (for example "Message your 42 lapsed regulars", "Be fully stocked 7–9 pm", "Christmas week is usually +18% for you") and answers questions like "Why was Tuesday slow?" in Hinglish.</p>
+<div class="box"><b>AI is the product, not an add-on.</b> An LLM agent decides which signals matter for this store, works out the likely cause, and explains it in the owner's language, calling guarded SQL tools for every number so it never invents a figure. Remove the LLM and nobody chooses, explains or answers: all that is left is the dashboard owners already ignore. <b>Pricing is pay-on-results:</b> free to start, ₹0 in a month with no gain, otherwise the <i>lower</i> of ₹100 or 1% of the extra UPI sales above the store's own expected baseline.</div>
+<p><b>Status:</b> a prototype on synthetic data (19-trigger insight engine and evaluation harness) is in progress. The pilot adds the conversational agent and tests it on real stores.</p>
+
+<h2><span>4.</span> Market and capture</h2>
+<ul>
+  <li><b>Segment:</b> kirana and small grocery merchants with at least 8 weeks of UPI history and 20+ payments a week.</li>
+  <li><b>Ceiling:</b> ~13M stores × ₹1,200 a year maximum fee ≈ <b>₹1,560 cr a year</b> (store count from the PRD; Google Pay cited ~12M in 2019; to validate).</li>
+  <li><b>Paytm capture in 24 months (assumptions to replace with internal data):</b> ~4M eligible Paytm kirana merchants, 15% opt in (0.6M), 40% of those earn a fee, average ₹70 a month ≈ <b>₹20 cr a year</b> run-rate.</li>
+  <li><b>The bigger prize is not the fee.</b> Merchants who earn more because of Paytm stay, keep their Soundbox subscription, and send more of their UPI volume through Paytm.</li>
+</ul>
+
+<h2><span>5.</span> Why Paytm</h2>
+<ul>
+  <li><b>Counter presence:</b> Paytm's Soundbox and QR base is company-reported at over 1 crore merchants (verify latest), a daily touchpoint and a voice channel to a shop owner.</li>
+  <li><b>Density for peers:</b> "shops like yours nearby" needs 30+ comparable stores per pincode and size band, which a large merchant base gives.</li>
+  <li><b>Settlement relationship and brand:</b> a pay-on-results offer needs a trusted party that already sees the merchant's sales and settles their money. PhonePe and Google Pay hold similar UPI data, so the edge is device, trust and the pricing model, not the data alone.</li>
+</ul>
+
+<h2><span>6.</span> Regulatory and partner route</h2>
+<ul>
+  <li><b>Licensed entity:</b> Paytm Payments Services Ltd, RBI-authorised payment aggregator (online, Nov 2025; offline and cross-border, Dec 2025; verify). The product reads data and does not move money. No wallet, lending, insurance, securities or cross-border element, so no IRDAI or SEBI approval.</li>
+  <li><b>DPDP Act:</b> merchant consent and a purpose notice for using their data. Payer IDs are hashed and no individual payer is ever shown. Peer groups are 30+ stores. Core DPDP duties apply from about May 2027; we build to them now. Merchant data stays in Paytm's environment, with no third-party model API.</li>
+  <li><b>Open questions:</b> (1) The fee must be a separate service fee, not an MDR on UPI (MDR stays zero for small merchants and payments up to ₹2,000; 0.4% applies above that from Oct 2026, to verify). Can it be deducted from settlement, or must it be billed apart? (2) GST on the fee. (3) Whether UPI partner-bank or NPCI data-use terms limit analytics on UPI data. Needs legal sign-off.</li>
+</ul>
+
+<h2><span>7.</span> First pilot (6 weeks)</h2>
+<p><b>Test:</b> 5,000 kirana merchants in two cities, split into matched treatment and control groups (2,500 each, chosen from stores with 30+ peers). The fee is calculated but not charged. <b>Proof metric:</b> extra UPI sales of merchants who act on at least one insight, versus matched control, measured against each store's seasonal baseline.</p>
+<p><b>Target:</b> at least 30% of treated merchants act, and those who act show <b>+3% UPI sales versus control</b> by week 6 (about ₹9,000 a month on an assumed ₹3L store, which would mean a fee near ₹90). <b>Kill:</b> under 15% act, or lift under 1% or indistinguishable from control.</p>
+
+<h2><span>8.</span> What you need</h2>
+<div class="grid">
+  <ul>
+    <li><b>People:</b> 1 PM, 2 data/ML engineers, 1 app engineer, 1 designer, 1 field ops lead for 20 kirana interviews, and part-time legal and privacy review.</li>
+    <li><b>Budget:</b> LLM and infrastructure for the pilot under ₹5 lakh (estimate; Hinglish is generated on tap and cached, so cost scales with taps, not stores). Team time extra.</li>
+  </ul>
+  <ul>
+    <li><b>Data:</b> read-only access to hashed transaction history (13 months) for the pilot merchants, and the ability to hold out a control group.</li>
+    <li><b>Partners:</b> Paytm Payments Services compliance, the Paytm for Business app team for an in-app slot, the Soundbox team for later voice delivery.</li>
+  </ul>
+</div>
+
+<div class="note">Figures marked "assumed", "estimate" or "verify" are placeholders to confirm with internal data. UPI sales are the only sales we can see; cash is invisible, so all claims say "UPI sales".</div>
+
+</body>
+</html>
