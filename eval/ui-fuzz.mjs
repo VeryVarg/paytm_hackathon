@@ -517,9 +517,9 @@ run("truncate", () => {
   eq(L.truncate("abc", 0), "abc");
 });
 run("peer sentence in plain words", () => {
-  eq(L.peerSentence({ percentile: 72, groupSize: 54 }), "You earn more than 72% of 54 similar shops nearby.");
-  eq(L.peerSentence({ percentile: 31, groupSize: 72 }), "69% of 72 similar shops nearby earn more than you.");
-  eq(L.peerSentence({ percentile: 72, groupSize: null }), "You earn more than 72% of similar shops nearby.");
+  eq(L.peerSentence({ percentile: 72, groupSize: 54 }), "You earn more than 72% of 54 shops like yours nearby.");
+  eq(L.peerSentence({ percentile: 31, groupSize: 72 }), "69% of 72 shops like yours nearby earn more than you.");
+  eq(L.peerSentence({ percentile: 72, groupSize: null }), "You earn more than 72% of shops like yours nearby.");
   eq(L.peerSentence(null), null);
   eq(L.peerSentence({ percentile: NaN }), null);
 });

@@ -24,7 +24,7 @@ from worker.guards import redact
 
 LOG = logging.getLogger("kirana.llm_text")
 
-PROMPT_VERSION = "v2"
+PROMPT_VERSION = "v4"
 TEXT_FIELDS = ("action_title", "why_action_works", "saw_title", "saw_evidence", "samjhiye")
 MAX_ATTEMPTS = 2                     # the first call plus one retry with the failure reasons
 MAX_PARALLEL_CALLS = 8               # model calls in flight at once while rewriting a batch of cards
@@ -34,6 +34,21 @@ DIGIT = re.compile(r"\d")
 
 SYSTEM_PROMPT = (
     "You write short insight cards for small shop owners in India. "
+    "Voice: write like a sharp friend who has read this one shop's own payment records. Be direct, warm and "
+    "specific, and talk to one owner as 'you' and 'your shop'. Lead with the decision the owner can make "
+    "(when to be at the counter and when to step out, which regulars to win back, what to stock for), then "
+    "show what the shop's own numbers say and, where the facts include a rupee figure, what it is worth. "
+    "Call the other shops in a comparison 'shops like yours', never 'peers' or 'benchmark'. "
+    "Call customers who pay often 'regulars'. "
+    "Say 'UPI sales' for totals, because cash is not visible to us. "
+    "Talk about customers only in counts and never name or describe one. "
+    "When a card is about a festival, report what this shop's own record from last year shows, "
+    "in a neutral tone, and never say a festival or any group is good or bad. "
+    "Prefer short sentences and everyday words. "
+    "Keep the exact action of the style example in action_title, with the same verb and object: "
+    "never swap it for 'compare', 'check', 'review' or 'consider'. "
+    "When you give a festival figure, say it was above the shop's normal level, never just 'higher'. "
+    "In samjhiye, say 'aapke jaise dusre dukaan' for shops like yours, never the English phrase. "
     "English fields: plain English, no Hinglish words, no jargon. "
     "samjhiye: Hinglish written in Roman script only, never Devanagari, at most 60 words. "
     "Use only the facts you are given. Never add a number, date, bank or customer detail of your own, "

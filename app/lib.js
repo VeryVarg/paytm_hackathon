@@ -282,15 +282,15 @@
     if (!peer || !isFiniteNumber(peer.percentile)) return null;
     var p = Math.round(peer.percentile);
     var n = isFiniteNumber(peer.groupSize) ? formatInt(peer.groupSize) : null;
-    var shops = n ? n + " similar shops nearby" : "similar shops nearby";
+    var shops = n ? n + " shops like yours nearby" : "shops like yours nearby";
     if (p >= 50) return "You earn more than " + p + "% of " + shops + ".";
     return (100 - p) + "% of " + shops + " earn more than you.";
   }
 
   function movementWords(m) {
-    if (m === "up") return "Moving up among similar shops";
-    if (m === "down") return "Slipping among similar shops";
-    if (m === "same") return "Holding steady among similar shops";
+    if (m === "up") return "Moving up among shops like yours";
+    if (m === "down") return "Slipping among shops like yours";
+    if (m === "same") return "Holding steady among shops like yours";
     return null;
   }
 
