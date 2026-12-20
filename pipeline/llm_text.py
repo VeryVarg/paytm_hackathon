@@ -10,7 +10,9 @@ import hashlib
 import json
 import logging
 import re
+import threading
 from collections.abc import Callable, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -24,6 +26,7 @@ LOG = logging.getLogger("kirana.llm_text")
 PROMPT_VERSION = "v2"
 TEXT_FIELDS = ("action_title", "why_action_works", "saw_title", "saw_evidence", "samjhiye")
 MAX_ATTEMPTS = 2                     # the first call plus one retry with the failure reasons
+MAX_PARALLEL_CALLS = 8               # model calls in flight at once while rewriting a batch of cards
 MAX_COMPLETION_TOKENS = 2000         # headroom for models that spend tokens on reasoning
 FATAL_STATUSES = frozenset({400, 401, 403, 404})   # bad key, bad model id, bad request: retrying cannot help
 DIGIT = re.compile(r"\d")
@@ -158,6 +161,7 @@ class CardRewriter:
         self._opt, self._cache, self._llm = options, cache, llm
         self._report = LlmReport()
         self._stopped = ""           # set after a fatal provider error: no more calls this run
+        self._lock = threading.Lock()  # guards report, call cap, `_stopped` and cache while calls overlap
 
     def report(self) -> LlmReport:
         return self._report
@@ -167,13 +171,28 @@ class CardRewriter:
         self._cache.close()
 
     def __call__(self, card: dict[str, Any]) -> dict[str, Any]:
-        if not self._eligible(card):
-            return card
-        key = fingerprint(card, self._opt.model)
-        cached = self._from_cache(card, key)
-        if cached is not None:
-            return cached
-        return self._ask(card, key)
+        return self.rewrite_many([card])[0]
+
+    def rewrite_many(self, items: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
+        """One card out per card in, same order. Cached text is used as is; the rest is asked for at once."""
+        out: list[dict[str, Any] | None] = [None] * len(items)
+        pending: list[tuple[int, dict[str, Any], str]] = []
+        for index, card in enumerate(items):
+            if not self._eligible(card):
+                out[index] = card
+                continue
+            key = fingerprint(card, self._opt.model)
+            cached = self._from_cache(card, key)
+            if cached is not None:
+                out[index] = cached
+            else:
+                pending.append((index, card, key))
+        if pending:
+            with ThreadPoolExecutor(max_workers=min(len(pending), MAX_PARALLEL_CALLS)) as pool:
+                results = pool.map(lambda job: self._ask(job[1], job[2]), pending)
+                for (index, _, _), result in zip(pending, results, strict=True):
+                    out[index] = result
+        return [card for card in out if card is not None]
 
     def _eligible(self, card: dict[str, Any]) -> bool:
         if not self._opt.enabled:
@@ -193,40 +212,47 @@ class CardRewriter:
 
     def _fall_back(self, card: dict[str, Any], reason: str) -> dict[str, Any]:
         LOG.warning("template text kept for %s: %s", card["insight_id"], reason)
-        self._report.fallbacks.append((card["insight_id"], reason))
+        with self._lock:
+            self._report.fallbacks.append((card["insight_id"], reason))
         return card
+
+    def _reserve_call(self) -> bool:
+        """Count one model call unless the cap is reached. Atomic: overlapping calls cannot overshoot it."""
+        with self._lock:
+            if self._report.calls >= self._opt.max_calls:
+                return False
+            self._report.calls += 1
+            return True
 
     def _ask(self, card: dict[str, Any], key: str) -> dict[str, Any]:
         if self._stopped:
             return self._fall_back(card, f"model calls stopped this run: {self._stopped}")
         messages, reasons = build_messages(card), ["no attempt"]
         for _ in range(MAX_ATTEMPTS):
-            if self._report.calls >= self._opt.max_calls:
+            if not self._reserve_call():
                 return self._fall_back(card, f"call cap reached ({self._opt.max_calls})")
             try:
-                reply = self._call(messages)
+                reply = self._llm(messages)
             except LlmError as exc:
                 return self._fall_back(card, self._record_error(exc))
             fields, reasons = parse_reply(reply)
             if fields is not None:
                 candidate, reasons = judge(card, fields)
                 if not reasons:
-                    self._cache.put(key, fields, self._opt.model)
-                    self._report.accepted += 1
+                    with self._lock:
+                        self._cache.put(key, fields, self._opt.model)
+                        self._report.accepted += 1
                     return candidate
             messages = retry_messages(build_messages(card), reply, reasons)
         return self._fall_back(card, "; ".join(reasons))
 
-    def _call(self, messages: Messages) -> str:
-        self._report.calls += 1
-        return self._llm(messages)
-
     def _record_error(self, exc: LlmError) -> str:
         text = redact(str(exc), self._opt.secrets)
-        self._report.errors.append(text)
         LOG.error("model call failed: %s", text)
-        if exc.fatal:
-            self._stopped = text
+        with self._lock:
+            self._report.errors.append(text)
+            if exc.fatal:
+                self._stopped = text
         return f"model call failed: {text}"
 
 

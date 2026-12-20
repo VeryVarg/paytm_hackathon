@@ -403,3 +403,97 @@ def test_closing_the_rewriter_closes_its_cache() -> None:
     rewriter.close()
 
     assert cache.closed
+
+
+# ---- rewriting several cards at once ------------------------------------------------------------------
+
+SHARES = (38.0, 39.0, 40.0)
+WORD_FOR_SHARE = {"38%": "alpha", "39%": "beta", "40%": "gamma"}
+
+
+def tagged_echo(messages: list[dict[str, str]]) -> str:
+    """Valid by construction (the template text) with a digit-free tag so each reply is traceable."""
+    request = json.loads(messages[1]["content"])
+    reply = dict(request["style_example"])
+    reply["action_title"] = f"Be ready now {WORD_FOR_SHARE[request['facts']['share']]}"
+    return json.dumps(reply)
+
+
+def test_rewrite_many_returns_one_card_per_input_in_order() -> None:
+    rewriter = make_rewriter(tagged_echo)
+
+    out = rewriter.rewrite_many([make_card(share=s) for s in SHARES])
+
+    assert [c["action_title"] for c in out] == ["Be ready now alpha", "Be ready now beta", "Be ready now gamma"]
+
+
+def test_rewrite_many_asks_the_model_for_the_cards_at_the_same_time() -> None:
+    import time
+
+    def slow(messages: list[dict[str, str]]) -> str:
+        time.sleep(0.4)
+        return tagged_echo(messages)
+
+    rewriter = make_rewriter(slow)
+    started = time.monotonic()
+
+    rewriter.rewrite_many([make_card(share=s) for s in SHARES])
+
+    assert time.monotonic() - started < 0.9   # three calls of 0.4 s would take 1.2 s one after another
+    assert rewriter.report().calls == 3
+
+
+def test_rewrite_many_serves_cached_cards_without_a_call_and_asks_only_for_the_rest() -> None:
+    llm = FakeLlm()
+    llm.replies = []
+    rewriter = make_rewriter(tagged_echo)
+    rewriter.rewrite_many([make_card(share=38.0)])
+
+    out = rewriter.rewrite_many([make_card(share=s) for s in SHARES])
+
+    assert rewriter.report().cache_hits == 1
+    assert rewriter.report().calls == 3          # 1 earlier + 2 new
+    assert out[0]["action_title"] == "Be ready now alpha"
+
+
+def test_rewrite_many_respects_the_call_cap_even_when_calls_overlap() -> None:
+    rewriter = make_rewriter(tagged_echo, max_calls=2)
+
+    out = rewriter.rewrite_many([make_card(share=s) for s in SHARES])
+
+    assert rewriter.report().calls == 2
+    assert len(rewriter.report().fallbacks) == 1
+    assert sum(c["action_title"].startswith("Be ready now") for c in out) == 2
+
+
+def test_rewrite_many_never_raises_when_the_model_fails() -> None:
+    def broken(messages: list[dict[str, str]]) -> str:
+        raise llm_text.LlmError("overloaded")
+
+    rewriter = make_rewriter(broken)
+    inputs = [make_card(share=s) for s in SHARES]
+
+    out = rewriter.rewrite_many(inputs)
+
+    assert out == inputs
+    assert len(rewriter.report().fallbacks) == 3
+
+
+def test_build_cards_rewrites_all_cards_through_rewrite_many_when_the_hook_has_it() -> None:
+    rewriter = make_rewriter(tagged_echo)
+
+    out, log = cards.build_cards([t5_fired(share=38.0)], rewrite=rewriter)
+
+    assert out["A-0040"][0]["action_title"] == "Be ready now alpha"
+    assert log["rewrite_rejected"] == []
+
+
+def test_an_unsafe_reply_from_rewrite_many_is_still_rejected_by_build_cards() -> None:
+    class Sloppy:
+        def rewrite_many(self, items: list[dict]) -> list[dict]:
+            return [{**item, "saw_evidence": "Sales rose 91% last week."} for item in items]
+
+    out, log = cards.build_cards([t5_fired()], rewrite=Sloppy())
+
+    assert out["A-0040"][0]["saw_evidence"] != "Sales rose 91% last week."
+    assert len(log["rewrite_rejected"]) == 1

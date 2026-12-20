@@ -383,9 +383,8 @@ def score(f: Fired) -> float:
 HIDDEN_FIELDS = ("_tokens", "_facts", "_brief")   # working fields, never exported
 
 
-def _apply_rewrite(card: dict, rewrite, sid: str, log: dict) -> dict:
-    """Let `rewrite` replace the text of an already-checked card. Unsafe output is ignored: the template stays."""
-    candidate = rewrite(card)
+def _accept_rewrite(card: dict, candidate: dict, sid: str, log: dict) -> dict:
+    """The rewritten card if it passes the guardrails again; otherwise the template card stays."""
     bad = check_card(candidate)
     if bad:
         log["rewrite_rejected"].append((sid, card["trigger_id"], bad))
@@ -393,16 +392,25 @@ def _apply_rewrite(card: dict, rewrite, sid: str, log: dict) -> dict:
     return candidate
 
 
+def _rewrite_all(chosen: list[tuple[str, dict]], rewrite, log: dict) -> list[dict]:
+    """Rewrite every chosen card. A hook with `rewrite_many` gets them all at once (so it can work in parallel)."""
+    many = getattr(rewrite, "rewrite_many", None)
+    cards_in = [card for _, card in chosen]
+    candidates = many(cards_in) if many is not None else [rewrite(card) for card in cards_in]
+    return [_accept_rewrite(card, candidate, sid, log) for (sid, card), candidate in zip(chosen, candidates, strict=True)]
+
+
 def build_cards(fired: list[Fired], rewrite=None) -> tuple[dict[str, list[dict]], dict]:
     """Top 3 per store, at most one per family, best first. Failing cards are dropped and logged.
 
-    `rewrite(card) -> card` is an optional hook (the LLM text layer). It sees each card after the
-    guardrails passed and may only change its text; its result goes through `check_card` again.
+    `rewrite(card) -> card` is an optional hook (the LLM text layer), optionally with a `rewrite_many(cards)`
+    method. It sees each card after the guardrails passed and may only change its text; its result goes through
+    `check_card` again.
     """
     by_store: dict[str, list[Fired]] = defaultdict(list)
     for f in fired:
         by_store[f.store_id].append(f)
-    cards: dict[str, list[dict]] = {}
+    chosen: dict[str, list[dict]] = {}
     log = dict(dropped=[], shown=Counter(), candidates=Counter(), rewrite_rejected=[])
     for sid, cands in by_store.items():
         picked, families = [], set()
@@ -417,11 +425,15 @@ def build_cards(fired: list[Fired], rewrite=None) -> tuple[dict[str, list[dict]]
                 log["dropped"].append((sid, f.trigger_id, bad))
                 continue
             families.add(FAMILY[f.trigger_id])
-            if rewrite is not None:
-                card = _apply_rewrite(card, rewrite, sid, log)
-            picked.append({k: v for k, v in card.items() if k not in HIDDEN_FIELDS})
+            picked.append(card)
             log["shown"][f.trigger_id] += 1
             if len(picked) == MAX_CARDS:
                 break
-        cards[sid] = picked
+        chosen[sid] = picked
+    if rewrite is not None:
+        flat = [(sid, card) for sid, picked in chosen.items() for card in picked]
+        rewritten = iter(_rewrite_all(flat, rewrite, log))
+        chosen = {sid: [next(rewritten) for _ in picked] for sid, picked in chosen.items()}
+    cards = {sid: [{k: v for k, v in card.items() if k not in HIDDEN_FIELDS} for card in picked]
+             for sid, picked in chosen.items()}
     return cards, log
