@@ -5,9 +5,14 @@ Status: Stages 0 to 4 are built, tested and run on the real Supabase: the worker
 from `payments`, the gated cleanup has been executed (3 shops left, `planted_events` dropped), and the Stage 4
 checks are done (2026-12-20): the anon key cannot read or write `payments` (401), the database is 25 MB of 500 MB,
 and the no-key, bad-model-id and Supabase-unreachable drills behave as designed (template text, exit 0, exit 1 with a
-clear message). Edit to result rows takes about 15 s with cached text and about 30 s with one new model call
-(parallel calls for changed cards). Not yet watched in a browser: worker stopped, realtime socket drop. The worker
-runs only while started by hand (`python -m worker.run --watch`). (?) = not verified yet. Where this file says the
+clear message). Latency work (2026-12-20, worker on the Mac): OpenAI is reached over IPv4 only (the Mac's IPv6
+route to it hangs for 12 s) with one shared client; a trigger on `payments` pushes the changed rows through
+LISTEN/NOTIFY, so the worker no longer polls, refreshes only those rows locally and republishes only their shop;
+a shop is written as one pipelined batch. Measured edit to visible in the public API: about 3-4 s with cached
+text (was 11 s) and about 11 s when the model writes new text (was 30 s). A full fingerprint check still runs
+after 60 s of quiet, after a failed cycle and after a lost connection. Numbers and words are written in one
+transaction per shop. Not yet watched in a browser: worker stopped, realtime socket drop. The worker runs only
+while started by hand (`python -m worker.run --watch`). (?) = not verified yet. Where this file says the
 pipeline reads a DuckDB view, the built worker copies the payments to local parquet files that the pipeline reads unchanged.
 db/load_supabase.py was retired after the cleanup because re-running it would undo it.
 =====================================================================================================
