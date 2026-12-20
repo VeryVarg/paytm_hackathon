@@ -1,10 +1,14 @@
 =====================================================================================================
 KIRANA INSIGHTS: LIVE PAYMENTS
 SYSTEM DESIGN: HIGH-LEVEL DESIGN (HLD) AND LOW-LEVEL DESIGN (LLD)               written 2026-12-20
-Status: Stages 0 to 3 are built, tested and run on the real Supabase: the worker reproduces the 400-shop baseline
-from `payments`, and the gated cleanup has been executed (3 shops left, `planted_events` dropped). Stage 4 (failure
-drills, latency, size and privacy checks) is next. (?) = not verified yet. Where this file says the pipeline reads
-a DuckDB view, the built worker copies the payments to local parquet files that the pipeline reads unchanged.
+Status: Stages 0 to 4 are built, tested and run on the real Supabase: the worker reproduces the 400-shop baseline
+from `payments`, the gated cleanup has been executed (3 shops left, `planted_events` dropped), and the Stage 4
+checks are done (2026-12-20): the anon key cannot read or write `payments` (401), the database is 25 MB of 500 MB,
+and the no-key, bad-model-id and Supabase-unreachable drills behave as designed (template text, exit 0, exit 1 with a
+clear message). Edit to result rows takes about 15 s with cached text and about 30 s with one new model call
+(parallel calls for changed cards). Not yet watched in a browser: worker stopped, realtime socket drop. The worker
+runs only while started by hand (`python -m worker.run --watch`). (?) = not verified yet. Where this file says the
+pipeline reads a DuckDB view, the built worker copies the payments to local parquet files that the pipeline reads unchanged.
 db/load_supabase.py was retired after the cleanup because re-running it would undo it.
 =====================================================================================================
 
@@ -503,7 +507,8 @@ PART III.  CONTRACTS, STAGES, OPEN POINTS
           Proves card text quality, the number check, the cache and the model id.
  Stage 3  payments (T) ==[SQL/TLS]==> M3 --> M4 --> M5..M9 ==> result tables. Proves parity with the
           baseline. Only then: the gated delete of the other 397 shops and the embedded copy shrinks.
- Stage 4  everything, with hand edits in Studio, the failure drills, and the security and size checks.
+ Stage 4  everything, with hand edits in Studio, the failure drills, and the security and size checks. (done,
+          except the two browser-only drills)
  Not built: send_payment.py, demo presets, private state tables in Supabase.
 
 3.3  DECISIONS THAT CHANGED SINCE THE FIRST DESIGN
