@@ -1,8 +1,10 @@
 =====================================================================================================
 KIRANA INSIGHTS: LIVE PAYMENTS
 SYSTEM DESIGN: HIGH-LEVEL DESIGN (HLD) AND LOW-LEVEL DESIGN (LLD)               written 2026-12-20
-Status: Stages 0, 1 and 2 are built and tested locally (see docs/ENGINEERING_GUARDRAILS.md); Stage 3 (worker loop,
-payments table, parity, gated cleanup) and Stage 4 are not built. (?) = not verified yet.
+Status: Stages 0 to 3 are built and tested (see docs/ENGINEERING_GUARDRAILS.md). Stage 3 is proven on the real
+Supabase: the worker reproduces the 400-shop baseline from `payments`. The gated cleanup (db/cleanup.py) and
+Stage 4 are not done. (?) = not verified yet. Where this file says the pipeline reads a DuckDB view, the built
+worker instead copies the payments to local parquet files that the pipeline reads unchanged.
 =====================================================================================================
 
 HOW TO READ THE DIAGRAMS
