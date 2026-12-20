@@ -129,7 +129,8 @@ def apply_changes(
 def _row_count(path: Path) -> int:
     con = duckdb.connect()
     try:
-        return int(con.execute("select count(*) from read_parquet(?)", [path.as_posix()]).fetchone()[0])
+        row = con.execute("select count(*) from read_parquet(?)", [path.as_posix()]).fetchone()
+        return int(row[0])  # type: ignore[index]  # an aggregate always returns one row
     finally:
         con.close()
 
@@ -140,9 +141,10 @@ def held_rows(cache_dir: Path, data_through: date) -> int:
     cutoff = data_through + timedelta(days=1)
     con = duckdb.connect()
     try:
-        return int(con.execute(
+        row = con.execute(
             "select count(*) from read_parquet(?) where ts >= cast(? as timestamp)", [path, cutoff],
-        ).fetchone()[0])
+        ).fetchone()
+        return int(row[0])  # type: ignore[index]  # an aggregate always returns one row
     finally:
         con.close()
 
@@ -152,8 +154,9 @@ def shops_active_on(cache_dir: Path, day: date) -> int:
     path = (cache_dir / TRANSACTIONS).as_posix()
     con = duckdb.connect()
     try:
-        return int(con.execute(
+        row = con.execute(
             "select count(distinct merchant_id) from read_parquet(?) where cast(ts as date) = ?", [path, day],
-        ).fetchone()[0])
+        ).fetchone()
+        return int(row[0])  # type: ignore[index]  # an aggregate always returns one row
     finally:
         con.close()

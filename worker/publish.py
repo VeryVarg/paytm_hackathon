@@ -245,7 +245,9 @@ def _merge(into: dict[str, TableCounts], new: dict[str, TableCounts]) -> dict[st
 def publish(payload: dict[str, Any], conn: psycopg.Connection, dry_run: bool = False) -> PublishReport:
     """Write the payload. Each shop is its own transaction, sent as one batch (a few round trips in all, not
     one per statement). A failing shop is rolled back and raised; the shops before it stay committed."""
-    meta, totals, done = payload["meta"], {}, []
+    meta = payload["meta"]
+    totals: dict[str, TableCounts] = {}
+    done: list[str] = []
     for store in payload["stores"]:
         sid = store["store_id"]
         try:

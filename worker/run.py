@@ -133,7 +133,7 @@ def run_cycle(conn: psycopg.Connection, settings: Settings, paths: Paths, last: 
     """One cycle. `wake` (the database's push notification) names the rows that changed, so only those are
     refreshed. Without it, or when it cannot name its rows, the live shops' fingerprint says what changed."""
     if _can_refresh_rows(paths, wake):
-        return _wake_cycle(conn, settings, paths, last, options, wake)
+        return _wake_cycle(conn, settings, paths, last, options, wake)  # type: ignore[arg-type]  # not None here
     return _full_cycle(conn, settings, paths, last, options)
 
 
