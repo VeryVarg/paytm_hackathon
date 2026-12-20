@@ -84,6 +84,22 @@ button, select { font-family: inherit; }
   box-shadow: 0 2px 12px rgba(23, 43, 117, .05);
 }
 .brand-logo { display: block; height: 27px; width: auto; margin: 0 auto; }
+.app-header { position: relative; }
+
+/* Live connection pill (shown only when live data is configured) */
+.live-pill {
+  position: absolute; right: 14px; top: 50%; transform: translateY(-50%);
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 3px 9px; border-radius: 999px;
+  font-size: 11px; font-weight: 600; line-height: 1.4;
+  color: var(--ink-2); background: var(--neutral-50); border: 1px solid var(--line);
+}
+.live-pill::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--ink-3); }
+.live-pill[hidden] { display: none; }
+.live-pill[data-state="live"] { color: var(--green); background: var(--green-bg); border-color: transparent; }
+.live-pill[data-state="live"]::before { background: var(--green-mid); }
+.live-pill[data-state="reconnecting"], .live-pill[data-state="offline"] { color: var(--amber); background: var(--amber-bg); border-color: transparent; }
+.live-pill[data-state="reconnecting"]::before, .live-pill[data-state="offline"]::before { background: var(--amber-mid); }
 
 .select-wrap { position: relative; }
 .select-wrap select {

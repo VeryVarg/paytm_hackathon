@@ -13,6 +13,7 @@
     <header class="app-header">
       <h1 class="sr-only">Kirana Insights</h1>
       <img class="brand-logo" src="assets/paytm-logo-tight.png" alt="Paytm" width="82" height="27">
+      <span id="live-status" class="live-pill" hidden></span>
     </header>
     <div id="live" class="sr-only" role="status" aria-live="polite"></div>
     <main class="screen" id="screen">
@@ -24,6 +25,10 @@
   <script src="lib.js"></script>
   <!-- Embedded dataset A works when this file is opened by double-click. Others load only when a #d= link asks. A missing file is ignored. -->
   <script src="data/dataset-A.js" onerror="void 0"></script>
+  <!-- Live data. All three are optional: if any is missing or config.js has no key, the page uses the files above. -->
+  <script src="config.js" onerror="void 0"></script>
+  <script src="vendor/supabase.js" onerror="void 0"></script>
+  <script src="live.js" onerror="void 0"></script>
   <script src="app.js"></script>
 </body>
 </html>

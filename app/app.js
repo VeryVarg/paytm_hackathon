@@ -3,6 +3,7 @@
  * Text always goes into the DOM with textContent. Nothing here uses innerHTML.
  *
  * Data chain: valid fetched data -> last known good (memory) -> embedded copy -> empty state.
+ * "Fetched" means Supabase (live.js) when config.js names a project, else data/dataset-A.json.
  * Fetching and polling only run over http(s), never on file://.
  */
 (function () {
@@ -36,8 +37,12 @@
     expanded: new Set(),   // open Samjhiye cards survive a data refresh
     data: {},              // id -> { dataset, fp }  last known good copy
     uid: 0,
-    polling: false
+    polling: false,
+    again: false
   };
+  var statusEl = document.getElementById("live-status");
+  var liveClient = null;   // set by startLive() only when js/config.js names a Supabase project
+  var liveSignal = { channel: "unknown", loadOk: null, everLoaded: false };
 
   // ---------- DOM helpers ----------
 
@@ -134,33 +139,98 @@
     return Promise.race([req, limit]).then(function (v) { clearTimeout(timer); return v; }, function (e) { clearTimeout(timer); throw e; });
   }
 
+  // Validates a dataset object from either source and swaps it in when it differs from the copy on screen.
+  function applyRaw(id, raw, text) {
+    var res = K.validateDataset(raw, id);
+    if (!res.ok) throw new Error("invalid dataset " + id);
+    var fp = fingerprint(raw);
+    var cur = state.data[id];
+    if (cur && cur.fp === fp) { if (text) cur.raw = text; return; }
+    state.data[id] = { dataset: res.dataset, fp: fp, raw: text || null };
+    if (state.datasetId) { refreshAfterSwap(id); return; }
+    // first data ever (no embedded copy): open the shop named in the link, else the default
+    var h = readHash();
+    if (h && h.d === DATASET_ID && h.s) state.storeByDataset[DATASET_ID] = h.s;
+    selectDataset(id);
+  }
+
+  function loadFromFile(id) {
+    return fetchText("data/dataset-" + encodeURIComponent(id) + ".json").then(function (text) {
+      if (text === null) return;
+      var cur = state.data[id];
+      if (cur && cur.raw === text) return; // unchanged file: skip parsing, validating and re-rendering
+      applyRaw(id, JSON.parse(text), text);
+    });
+  }
+
+  function withTimeout(promise) {
+    var timer;
+    var limit = new Promise(function (resolve, reject) {
+      timer = setTimeout(function () { reject(new Error("timeout")); }, FETCH_TIMEOUT_MS);
+    });
+    return Promise.race([promise, limit]).then(function (v) { clearTimeout(timer); return v; },
+      function (e) { clearTimeout(timer); throw e; });
+  }
+
+  function loadFromLive(id) {
+    return withTimeout(window.KiranaLive.load(liveClient))
+      .then(function (raw) { applyRaw(id, raw, null); })
+      .then(function () { setLoadResult(true); }, function (e) { setLoadResult(false); throw e; });
+  }
+
   function fetchDataset(id) {
-    return fetchText("data/dataset-" + encodeURIComponent(id) + ".json")
-      .then(function (text) {
-        if (text === null) return;
-        // unchanged file: skip parsing, validating and re-rendering
-        var cur = state.data[id];
-        if (cur && cur.raw === text) return;
-        var raw = JSON.parse(text);
-        var res = K.validateDataset(raw, id);
-        if (!res.ok) throw new Error("invalid dataset " + id);
-        var fp = fingerprint(raw);
-        if (cur && cur.fp === fp) { cur.raw = text; return; }
-        state.data[id] = { dataset: res.dataset, fp: fp, raw: text };
-        refreshAfterSwap(id);
-      })
-      .catch(function () {
-        // keep the last good copy; a bad or failed fetch is ignored silently
-      });
+    return (liveClient ? loadFromLive(id) : loadFromFile(id)).catch(function () {
+      // keep the last good copy; a bad or failed fetch is ignored silently
+    });
   }
 
   // Only the dataset on screen is refreshed, and never while the tab is hidden.
+  // A request that arrives while one is running (a live event) is remembered and run right after.
   function fetchAll() {
-    if (!IS_HTTP || typeof fetch !== "function" || state.polling || document.hidden) return Promise.resolve();
-    var id = state.datasetId;
-    if (!id) return Promise.resolve();
+    if (!IS_HTTP || typeof fetch !== "function" || document.hidden) return Promise.resolve();
+    if (state.polling) { state.again = true; return Promise.resolve(); }
     state.polling = true;
-    return fetchDataset(id).then(function () { state.polling = false; }, function () { state.polling = false; });
+    function done() {
+      state.polling = false;
+      if (state.again) { state.again = false; fetchAll(); }
+    }
+    return fetchDataset(state.datasetId || DATASET_ID).then(done, done);
+  }
+
+  // ---------- live data (Supabase) ----------
+
+  var WORDS = { live: "Live", connecting: "Connecting…", reconnecting: "Reconnecting…", offline: "Offline copy" };
+
+  function showStatus() {
+    if (!statusEl) return;
+    if (!liveClient) { statusEl.hidden = true; return; }
+    var s = window.KiranaLive.displayStatus({ channel: liveSignal.channel, loadOk: liveSignal.loadOk, haveData: liveSignal.everLoaded });
+    statusEl.hidden = false;
+    statusEl.textContent = WORDS[s] || WORDS.connecting;
+    statusEl.setAttribute("data-state", s);
+  }
+
+  function setLoadResult(ok) {
+    liveSignal.loadOk = ok;
+    if (ok) liveSignal.everLoaded = true;
+    showStatus();
+  }
+
+  function startLive() {
+    if (!window.KiranaLive) return;
+    try { liveClient = window.KiranaLive.connect(window); } catch (e) { report(e); liveClient = null; }
+    if (!liveClient) return;
+    showStatus();
+    try {
+      window.KiranaLive.subscribe(liveClient, {
+        onChange: fetchAll,
+        onStatus: function (s) { liveSignal.channel = s; showStatus(); }
+      });
+    } catch (e) {
+      report(e);
+      liveSignal.channel = "lost";
+      showStatus();
+    }
   }
 
   function refreshAfterSwap(id) {
@@ -648,6 +718,7 @@
       renderScreen({ animate: false });
     }
     if (IS_HTTP) {
+      startLive();
       fetchAll();
       setInterval(fetchAll, POLL_MS);
       document.addEventListener("visibilitychange", function () { if (!document.hidden) fetchAll(); });

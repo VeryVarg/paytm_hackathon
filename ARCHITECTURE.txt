@@ -1,0 +1,521 @@
+=====================================================================================================
+KIRANA INSIGHTS: LIVE PAYMENTS
+SYSTEM DESIGN: HIGH-LEVEL DESIGN (HLD) AND LOW-LEVEL DESIGN (LLD)               written 2026-12-20
+Status: Stages 0, 1 and 2 are built and tested locally (see docs/ENGINEERING_GUARDRAILS.md); Stage 3 (worker loop,
+payments table, parity, gated cleanup) and Stage 4 are not built. (?) = not verified yet.
+=====================================================================================================
+
+HOW TO READ THE DIAGRAMS
+  ==[ PROTOCOL ]==>     data moves in this direction, over this protocol (between processes)
+  --call-->             a function call inside one process
+  [Mx]                  module id, see the inventory in 1.3
+  (T) table   (F) file   (S) secret
+
+#####################################################################################################
+PART I.  HIGH-LEVEL DESIGN
+#####################################################################################################
+
+1.1  PURPOSE AND CONSTRAINTS
+-----------------------------------------------------------------------------------------------------
+Purpose      Edit a raw payment of one of 3 shops in Supabase and see the open Vercel dashboard change
+             (numbers, charts, which cards appear, English and Hinglish card text) in about 30 s.
+Constraints  Supabase free tier (500 MB), 12 months of data kept, worker runs on the owner's Mac,
+             existing result tables keep their structure, OpenAI model `gpt-6-luna`, no build step on Vercel.
+Principles   One copy of the business logic (the existing pipeline). Public key can read results only.
+             Every figure in card text is checked against real values. The page never goes blank.
+
+1.2  SYSTEM CONTEXT
+-----------------------------------------------------------------------------------------------------
++-----------------+                  +-----------------+                  +-----------------+
+|  YOUR MAC       |                  |  SUPABASE       |                  |  BROWSER        |
+|  Python worker  |<------[1]--------|  Postgres       |<-------[4]------>|  dashboard      |
+|  DuckDB cache   |-------[2]------->|  PostgREST      |-------[5]------->|  app.js live.js |
+|  pipeline code  |                  |  Realtime (WS)  |                  |  supabase-js    |
++-----------------+                  +-----------------+                  +-----------------+
+         |                                                                         ^
+         | [3] HTTPS/JSON                                                          | [6] HTTPS
+         v                                                                         |
++-----------------+                                                       +-----------------+
+|  OpenAI API     |                                                       |  VERCEL         |
+|  gpt-6-luna     |                                                       |  CDN, static    |
++-----------------+                                                       +-----------------+
+                                                                                   ^
+                                                                                   | [7] auto-deploy
+                                                                                   |
+                                                                          +-----------------+
+                                                                          |  GITHUB         |
+                                                                          |  repo, main     |
+                                                                          +-----------------+
+ YOU (the owner) also connect to Supabase with a browser: Supabase Studio over HTTPS, to edit `payments`.
+
+1.3  MODULE INVENTORY
+-----------------------------------------------------------------------------------------------------
+ ID   MODULE                          RUNS ON         TECHNOLOGY                  OWNS
+ M1   Database schema + RLS           Supabase        PostgreSQL                  tables, policies, publication
+ M2   API layer                       Supabase        PostgREST, Realtime         REST and WebSocket endpoints
+ M3   Worker orchestrator             your Mac        Python 3, psycopg 3         loop, change detection, logs
+ M4   Sync                            your Mac        psycopg, DuckDB             local copy of payments + shops
+ M5   Feature layer                   your Mac        DuckDB SQL, numpy           91-day features per shop
+ M6   Trigger layer + frozen peers    your Mac        Python, numpy, pandas       T1..T21, peer numbers
+ M7   Card layer                      your Mac        Python (string.Formatter)   templates, ranking, check_card
+ M8   LLM text layer                  your Mac        OpenAI SDK, DuckDB          rewrite, verify, cache, fall back
+ M9   Publisher                       your Mac        psycopg                     diff, upsert, delete
+ M10  Live data client                browser         JavaScript, supabase-js     read, subscribe, assemble
+ M11  Dashboard app                   browser         JavaScript, no framework    render, fallbacks, indicator
+ M12  Hosting and deploy              Vercel, GitHub  static files, Git           serve app/, redeploy on push
+ M13  Config, secrets, local state    Mac + repo      .env, JSON, JSONL           settings, caches, run log
+ M14  Test and eval harness           your Mac        pytest, existing eval       parity, LLM, end-to-end checks
+
+1.4  DEPLOYMENT VIEW
+-----------------------------------------------------------------------------------------------------
+ ZONE A  YOUR MAC (private, only while you run the worker)
+         M3 M4 M5 M6 M7 M8 M9 M13 M14      python in ./.venv, started with `worker/run.py --watch`
+ ZONE B  SUPABASE CLOUD (managed, free tier)
+         M1 M2                              one Postgres project, API gateway, Realtime server
+ ZONE C  PUBLIC WEB
+         M12 (Vercel CDN + GitHub)          static files
+         M10 M11 run in the visitor's browser, loaded from Vercel
+
+1.5  END-TO-END DATA FLOWS
+-----------------------------------------------------------------------------------------------------
+FLOW W  write path: payment -> insight rows
+ W1  YOU        ==[HTTPS, Supabase Studio]==>         (T) payments            row insert, edit or delete
+ W2  M3         ==[PostgreSQL wire, TLS]==>           (T) payments            checksum poll every 10 s
+ W3  (T) payments ==[PostgreSQL wire, TLS]==>         M4                      full pull on change
+ W4  M4         --call-->  DuckDB cache (F)  --call-->  M5 --> M6 --> M7      local, no network
+ W5  M7 cards   --call-->  M8                                                 text rewrite step
+ W6  M8         ==[HTTPS, JSON]==>                    OpenAI API              only for cards with new facts
+ W7  OpenAI     ==[HTTPS, JSON]==>                    M8                      JSON reply, then check_card
+ W8  M8 payload --call-->  M9
+ W9  M9         ==[PostgreSQL wire, TLS]==>           (T) 7 result tables     only changed rows
+
+FLOW R  read path: result rows -> pixels
+ R1  (T) result tables ==[logical replication, WAL]==> Realtime server         inside Supabase
+ R2  Realtime   ==[WebSocket, wss]==>                 M10                      "something changed" event
+ R3  M10        ==[HTTPS, REST/JSON, PostgREST]==>    (T) 7 result tables      re-read after 300 ms
+ R4  M10        --call-->  validateDataset  --call-->  M11                     redraw, keep scroll
+
+FLOW P  page load
+ P1  BROWSER    ==[HTTPS GET]==>                      Vercel                   index.html, js, css
+ P2  M10        ==[HTTPS, REST/JSON]==>               Supabase                 first read of the 7 tables
+ P3  fallback if P2 fails: last good copy -> embedded `dataset-A.js` -> empty state
+
+FLOW D  deploy path
+ D1  you push   ==[git over HTTPS]==>                 GitHub (main)
+ D2  GitHub     ==[webhook, Vercel app]==>            Vercel                   copy `app/` (no build)
+
+1.6  PROTOCOLS AND TECHNOLOGIES
+-----------------------------------------------------------------------------------------------------
+ LINK                      PROTOCOL                          LIBRARY / TOOL            AUTH
+ Mac <-> Postgres          PostgreSQL wire, TLS              psycopg 3                 DB password (S)
+ Mac  -> OpenAI            HTTPS, REST, JSON                 OpenAI Python SDK         API key (S)
+ Browser <-> PostgREST     HTTPS, REST, JSON                 supabase-js (vendored)    anon key + JWT role
+ Browser <- Realtime       WebSocket (wss), Phoenix channel  supabase-js               anon key + JWT role
+ Realtime <- Postgres      logical replication (WAL)         internal to Supabase      internal
+ Vercel  -> Browser        HTTPS static files, CDN           none                      none
+ GitHub  -> Vercel         Git push + webhook                Vercel GitHub integration GitHub OAuth app
+ You     -> Studio         HTTPS                             Supabase dashboard        your Supabase login
+ Mac local                 in-process calls, DuckDB files    DuckDB, pandas, numpy     file permissions
+ Direct DB route (?)       free tier direct = IPv6 only; the session pooler works over IPv4
+
+1.7  DATA OWNERSHIP: WHO READS AND WRITES WHAT   (R read, W write, - none)
+-----------------------------------------------------------------------------------------------------
+ DATA STORE                       YOU   M3  M4  M5-M7  M8  M9  M10  NOTE
+ (T) payments                      W    R   R    -     -   -    -   private, hand-edited
+ (T) stores + 6 result tables      -    -   R*   -     -   W    R   *M4 reads `stores` for shop details
+ (F) data/cache/worker.duckdb      -    R   W    R     W   -    -   payments, merchants, text cache
+ (F) data/cache/state.json         -    W   -    R     -   -    -   data_through
+ (F) data/cache/runs.log           -    W   -    -     -   -    -   one JSON line per run
+ (F) pipeline/peer_reference.json  -    -   -    R     -   -    -   frozen, committed
+ (F) .env                          -    R   -    -     R   -    -   secrets, gitignored
+ (F) app/config.js                 -    -   -    -     -   -    R   public URL + anon key
+ (F) app/data/dataset-A.js         -    -   -    -     -   -    R   embedded fallback copy
+
+1.8  SEQUENCE: ONE EDITED PAYMENT
+-----------------------------------------------------------------------------------------------------
+ t=0 s     YOU      ==[HTTPS]==>            Studio -> payments       edit a row
+ t<=10 s   M3       ==[SQL/TLS]==>          payments                 per-shop checksum differs
+           M3       --call-->               M4 sync                  re-pull rows, rebuild DuckDB tables
+ +~1 s     M3       --call-->               M5, M6, M7               recompute features, triggers, cards
+ +secs     M8       ==[HTTPS/JSON]==>       OpenAI                   only cards whose facts changed
+           M8       --call-->               check_card               accept, retry once, or template
+ +<1 s     M9       ==[SQL/TLS]==>          result tables            INSERT .. ON CONFLICT, in 1 commit
+ +<1 s     Realtime ==[WebSocket]==>        M10                      events from that commit
+           M10      ==[HTTPS/REST]==>       PostgREST                300 ms later, read 7 tables
+           M10      --call-->               M11                      validate, redraw, keep scroll
+ Target    about 30 s from edit to pixels. The LLM call time is the one thing that varies.
+
+#####################################################################################################
+PART II.  LOW-LEVEL DESIGN, ONE MODULE AT A TIME
+#####################################################################################################
+
+=====================================================================================================
+M1  DATABASE SCHEMA AND ROW LEVEL SECURITY                                       runs on Supabase
+=====================================================================================================
+Purpose   Store raw payments (private) and the 7 result tables (public read). Define who may read what.
+Data flow
+   M3/M4 ==[SQL/TLS]==> payments        (read)       M9 ==[SQL/TLS]==> result tables (write)
+   M2 (PostgREST, Realtime) ==[internal]==> result tables (read, as role anon)
+
+Entity relationships
+   stores (PK store_id) 1---1 store_kpis      (PK store_id)
+                        1---1 store_peer      (PK store_id)
+                        1---1 store_outlook   (PK store_id)
+                        1---24 store_hourly   (PK store_id, hour)       hour 0..23
+                        1---28 store_daily    (PK store_id, day)        rolling 28 days
+                        1---0..3 insights     (PK insight_id = "<store>-<trigger>", index store_id, rank)
+   All children: ON DELETE CASCADE from stores (existing).
+   payments is separate: payments.merchant_id = stores.store_id logically, no foreign key, so deleting
+   shops never deletes payments by accident.
+
+New table (the only schema addition)
+   create table payments (
+     txn_id         bigint generated by default as identity primary key,
+     merchant_id    text        not null,
+     ts             timestamptz not null,      -- parquet values are naive IST; stored as Asia/Kolkata
+     amount_inr     integer     not null,
+     payer_id       bigint      not null,
+     payer_bank     text,
+     status         text        not null check (status in ('SUCCESS','FAILED')),
+     failure_reason text );
+   create index payments_merchant_ts_idx on payments (merchant_id, ts);
+   alter table payments enable row level security;          -- no policy, so anon and users see nothing
+   revoke all on payments from anon, authenticated;         -- second lock
+   alter publication supabase_realtime add table stores, store_kpis, store_hourly, store_daily,
+         store_peer, store_outlook, insights;               -- NOT payments
+
+Existing policies (unchanged): "public read" = SELECT for anon, authenticated using (true), on the 7
+result tables. No INSERT, UPDATE or DELETE policy exists, so the API can never write them.
+Writers connect as the database owner (the worker) and bypass RLS.
+Load       db/load_payments.py ==[psql \copy, TLS]==> payments with explicit txn_id (OVERRIDING SYSTEM
+           VALUE), then set the identity sequence to max(txn_id) so hand-added rows get new ids.
+Cleanup    (gated, after Stage 3) delete the other 397 shops from the 7 tables; drop approved tables.
+Size       payments about 9 MB (8-12), result tables about 0.2 MB. Measure with pg_total_relation_size.
+Tests      anon key: SELECT on result tables works, on payments is denied; INSERT on any table denied.
+
+=====================================================================================================
+M2  API LAYER (PostgREST AND REALTIME)                                           runs on Supabase
+=====================================================================================================
+Purpose   Expose the result tables to the browser without any server code of ours.
+Data flow
+   BROWSER ==[HTTPS GET /rest/v1/<table>?select=*]==> PostgREST ==[SQL as role anon]==> Postgres
+   Postgres ==[WAL, logical replication]==> Realtime ==[WebSocket wss .../realtime/v1]==> BROWSER
+
+REST     Header `apikey: <anon key>` and `Authorization: Bearer <anon key>`. The JWT carries role `anon`,
+         PostgREST runs the query under that role, and RLS filters rows. Default max rows 1000; our largest
+         read (store_daily, 84 rows) is far below it. Responses are JSON arrays.
+Realtime One channel with 7 `postgres_changes` bindings (schema public, event *, one per result table).
+         Source is the `supabase_realtime` publication. A commit that touches many rows sends many events.
+         Filtering (?): server filters cannot match DELETE events, and there are only 3 shops, so the
+         client takes every event and ignores none; it simply re-reads (see M10).
+Limits   Free-tier connection and message quotas are far above one demo browser.
+Failure  REST non-2xx or timeout -> M10 keeps the last good data. Socket closed -> supabase-js retries
+         with backoff; status reaches M11 as "Reconnecting".
+
+=====================================================================================================
+M3  WORKER ORCHESTRATOR     worker/run.py                                        runs on your Mac
+=====================================================================================================
+Purpose   The loop that notices changes and drives M4 -> M5..M8 -> M9.
+Data flow
+   (T) payments ==[SQL/TLS: per-shop checksum]==> M3
+   M3 --call--> M4 --> M5 --> M6 --> M7 --> M8 --> M9          M3 ==> state.json, runs.log (F)
+
+CLI      run.py --once | --watch [--interval 10] [--resync] [--advance-day] [--dry-run]
+         --dry-run builds the payload and prints the diff, writes nothing.
+Change detection (correction to the first design: count and max(txn_id) miss in-place edits)
+   SELECT merchant_id, count(*), max(txn_id), sum(hashtextextended(p::text, 0)) AS row_hash
+   FROM payments p GROUP BY merchant_id;
+   One cheap scan of about 60k rows per poll. A changed tuple for any shop means: resync and recompute.
+   Edits, inserts and deletes are all caught. The per-shop result also tells the log which shop changed.
+Loop
+   load .env, state.json (data_through, default 2026-12-20), print the date in use
+   last = None
+   repeat every interval seconds:
+      head = poll()                       if head == last and not --resync: continue
+      cache = M4.sync()                   M4 also reports rows held past data_through
+      data_through = maybe_advance(...)   rule below
+      payload = pipeline.build_payload(cache, data_through)   M5 -> M6 -> M7 -> M8
+      report  = M9.publish(payload)
+      append one JSON line to runs.log; last = head
+data_through rule  advance by one day when at least 2 of the 3 shops have payments on the next day,
+   or when --advance-day is given. Rows dated later stay stored, are excluded, and are logged as held.
+Errors   Any exception in one cycle is logged with context and the loop continues next interval.
+         Connection loss: reconnect with backoff. A failed publish rolls back; `last` is not updated,
+         so the next cycle retries.
+Logging  Python `logging` (no print), JSON lines in data/cache/runs.log:
+         {ts, shops_changed, held_rows, llm_calls, cache_hits, fallbacks, rows_written, error}
+Tests    fake poll sequences: no change, insert, edit, delete, resync flag, held rows, date advance.
+
+=====================================================================================================
+M4  SYNC     worker/sync.py                                                      runs on your Mac
+=====================================================================================================
+Purpose   Keep a local DuckDB copy of what the pipeline needs, so the pipeline never touches the network.
+Data flow
+   (T) payments ==[SQL/TLS, server-side cursor]==> M4 ==> data/cache/worker.duckdb (F)
+   (T) stores   ==[SQL/TLS]==>                     M4 ==> table `merchants` in the same file
+
+Interface  sync(conn, cache_path, data_through) -> SyncReport(rows, held_rows, seconds)
+Logic      1. SELECT txn_id, merchant_id, ts AT TIME ZONE 'Asia/Kolkata' AS ts, amount_inr, payer_id,
+              payer_bank, status, failure_reason FROM payments      (naive IST, like the parquet files)
+           2. CREATE OR REPLACE TABLE payments in DuckDB (full replace; 60k rows takes seconds)
+           3. SELECT store_id, name, locality, city, size_band, onboarded_on, is_holdout FROM stores,
+              build `merchants` with peer_group = city || '|' || locality
+           4. create a view `payments_in_scope` = payments with ts < data_through + 1 day;
+              held_rows = count of the rest
+Why full replace   one simple path, no drift between Supabase and the cache; cheap at this size.
+Errors     transaction on the DuckDB side: a failed pull leaves the previous cache untouched.
+Tests      row counts match; timezone round-trip (a 23:50 IST payment stays on its day); held rows.
+
+=====================================================================================================
+M5  FEATURE LAYER     pipeline/features.py                                       runs on your Mac
+=====================================================================================================
+Purpose   Turn payments into the per-shop numbers the triggers need.
+Data flow   DuckDB views (payments_in_scope, merchants) --[DuckDB SQL, in-process]--> feature arrays
+
+Change     load_features(source, data_through): `source` is a parquet folder (eval, B, C) or the worker
+           DuckDB file. DATA_THROUGH and AS_OF become parameters (AS_OF = data_through + 1 day).
+           Everything else stays as is: HISTORY_START 2025-11-15, WINDOW_DAYS 91.
+Computes   daily grid per shop, same-weekday baseline (median of previous 6), weekly sums (9 weeks),
+           28-day hourly revenue, payer windows T-80..T-21 and T-27 (lapsed regulars), new customers
+           (5 weeks), festival comparison, Dec 1-7 stock-up, micro-payments, bank failures, regular vs
+           walk-in split.
+Fixed in code (kept): festival windows 2025-12-24..2026-01-01 vs 2025-11-26..2025-12-23 and the stock-up
+           window 2026-12-01..2026-12-07. The design does not generalise them.
+Tests      parity: same features from parquet and from the cache for the 3 shops; data_through shifts.
+
+=====================================================================================================
+M6  TRIGGER LAYER AND FROZEN PEERS     pipeline/triggers.py, pipeline/peer_reference.json
+=====================================================================================================
+Purpose   Decide which of T1..T21 fire per shop, with strength and money stake.
+Data flow   features --call--> evaluate(feats, peer_ref) --> (ctx, fired)        peer_reference.json (F) --> evaluate
+
+Interface  evaluate(feats, peer_ref=None) -> (ctx, fired). With peer_ref=None the behaviour is unchanged
+           (eval and datasets B, C).
+Why        Peer percentile, `tier_label`, `movement` and the T12 comparison need the other shops of each
+           peer group. Only 3 shops remain, so those numbers are frozen once, from the 400-shop run.
+Frozen file (captured in Stage 0, committed), exact columns confirmed by reading triggers.py (?):
+   shops   per shop: pct_now, pct_prev, peer_size, peer_level, city, peer_ok
+   groups  per peer group: median ticket, ticket spread (what T12 reads at triggers.py:319-323)
+   meta    source ("dataset A, 400 shops, data_through 2026-12-20")
+Effect     the shops' own tickets and sales still move live; only the peer side is constant.
+           T5, T9, T10 do not use peers. T21 does not appear to (?). T12 and the peer badge do.
+Tests      with peer_ref, results for the 3 shops equal the 400-shop run (parity baseline from Stage 0).
+
+=====================================================================================================
+M7  CARD LAYER     pipeline/cards.py                                             runs on your Mac
+=====================================================================================================
+Purpose   Pick at most 3 cards per shop and render their English and Hinglish template text.
+Data flow   fired --call--> build_cards --> cards {store_id: [card dict]} (with hidden _tokens, _facts)
+
+Unchanged  SHOWN_TRIGGERS {T5, T9, T10, T12, T21}; MAX_CARDS 3; one card per family; rank by
+           stake_inr x strength x ACTIONABILITY; `render` fills slots; `check_card` is the guardrail
+           (length limits, banned words, no Devanagari, Hinglish only in samjhiye in Roman script, and
+           every number in the text must be in `_tokens`).
+Change     SlotFormatter also records the formatted text of each slot (for example "Rs 28,500"), stored on
+           the card as `_facts` and removed before export, just like `_tokens` today. M8 sends `_facts`.
+Card dict  insight_id "<store>-<trigger>", trigger_id, family, tone, impact_inr_month, impact_label,
+           action_title, why_action_works, saw_title, saw_evidence, samjhiye, key_numbers.
+Tests      existing eval stays green with the LLM off; `_facts` matches `_tokens` for every shown card.
+
+=====================================================================================================
+M8  LLM TEXT LAYER     pipeline/llm_text.py                                      runs on your Mac
+=====================================================================================================
+Purpose   Reword the English and Hinglish card text with the LLM, never at the cost of correctness.
+Data flow
+   M7 cards --call--> M8 --[HTTPS, JSON, OpenAI SDK]--> OpenAI API --[HTTPS, JSON]--> M8 --call--> M9
+   M8 <==> data/cache/worker.duckdb table `card_text` (F)       M8 <-- .env (S): key, model, limits
+
+Interface  rewrite_cards(cards, settings, cache, client) -> (cards, LlmReport)
+           per card: fingerprint -> cache lookup -> call -> parse -> check -> accept | retry | fallback
+Fingerprint  sha256 of [PROMPT_VERSION, model, trigger_id, variant, sorted `_facts`, template text].
+Prompts    sent as chat messages; facts and template text only. The shop name and payer ids are never sent.
+   SYSTEM  You write short insight cards for small shop owners in India. English fields: plain English, no
+           Hinglish, no jargon. samjhiye: Hinglish in Roman script only, never Devanagari, at most 60 words.
+           Use only the facts given; never add a number, date, bank or customer detail. Do not guess why
+           customers behave as they do. Never use: guarantee, fraud, cheat, stole, blame, your fault.
+           Respect the character limits. Return JSON only.
+   CARD    TRIGGER: <id> (<variant>)   GOAL: <Tpl.brief>   FACTS: <_facts as JSON>
+           STYLE EXAMPLE: the five rendered template fields   LIMITS: action_title 90, why_action_works 160,
+           saw_title 110, saw_evidence 320, samjhiye 500   Return {action_title, why_action_works,
+           saw_title, saw_evidence, samjhiye}
+   RETRY   "Your last answer was rejected: <check_card reasons>. Rewrite it fixing only that. Same JSON."
+           Model output is JSON. `impact_label` always stays template text (it is money).
+           The model writes the final numbers; `check_card` verifies each one against `_tokens`.
+Algorithm per card
+   1. fp = fingerprint(card)
+   2. hit in `card_text` -> use stored text (source "cache"), no network
+   3. if KIRANA_LLM=off, key missing, or calls >= KIRANA_LLM_MAX_CALLS -> template text (source "template")
+   4. call OpenAI (timeout LLM_TIMEOUT_S, tunable); parse JSON; merge into a copy of the card
+   5. reasons = check_card(candidate); if none -> store in cache (source "llm"), use it
+   6. else one retry with the failure reasons; still failing -> template text (source "template")
+   7. API error (bad model id, auth, rate limit, timeout) -> log the API's own message, template text
+Cache table `card_text`(fingerprint PK, fields JSON, model, source, created_at). Unrelated payments do not
+           change facts, so they produce cache hits and the wording stays stable.
+Immutability  returns new card dicts; the input cards are not modified.
+Tests      fake client: success, wrong number then retry, still wrong then fallback, rejected model id,
+           missing key, call cap, cache hit, Devanagari reply, over-length reply. `KIRANA_LLM=off` is
+           byte-identical to template output. Real calls: a handful in Stage 2, fallback rate reported.
+Unverified (?) the exact SDK call for structured output and the id `gpt-6-luna`; confirmed in Stage 2.
+
+=====================================================================================================
+M9  PUBLISHER     worker/publish.py                                              runs on your Mac
+=====================================================================================================
+Purpose   Make the 7 result tables equal the new payload, touching only rows that changed.
+Data flow
+   M8 payload --call--> M9 ==[SQL/TLS: SELECT current rows]==> result tables
+   M9 ==[SQL/TLS: one transaction per shop]==> result tables ==[WAL]==> Realtime (M2)
+
+Input contract   the existing `dataset-A.json` shape (DATA_CONTRACT.md): meta + stores[] with kpis,
+           charts, peer, outlook, insights. This is why Stage 1 can feed M9 straight from the saved
+           file, with no worker, payments or LLM.
+Interface  publish(payload, conn, dry_run=False) -> PublishReport(rows_inserted, updated, deleted, per table)
+Flatten    each store becomes rows for 7 tables:
+             stores        1 row      (store_id, name, area, city, locality, size_band, as_of, data_through)
+             store_kpis    1 row      store_peer 1 row      store_outlook 1 row
+             store_hourly  24 rows    (hour, share_pct, is_rush)
+             store_daily   28 rows    (day, sales_inr, baseline_inr)   the window moves each day
+             insights      0..3 rows  (insight_id, rank, ..., key_numbers jsonb)
+Never writes   stores.featured_label and the table structure.
+Per store, one transaction, parents first:
+   stores, store_kpis, store_peer, store_outlook, store_hourly, store_daily, insights
+   INSERT INTO <t> (...) VALUES (...)
+   ON CONFLICT (<pk>) DO UPDATE SET col = EXCLUDED.col, ...
+   WHERE (t.col1, t.col2, ...) IS DISTINCT FROM (EXCLUDED.col1, EXCLUDED.col2, ...);
+   DELETE FROM store_daily WHERE store_id = %s AND day <> ALL(%s);
+   DELETE FROM insights    WHERE store_id = %s AND insight_id <> ALL(%s);
+The WHERE ... IS DISTINCT FROM guard matters: an UPDATE with identical values still writes a row version
+and a WAL entry, which would wake Realtime for nothing. Numbers are bound as Decimal(str(x)) so equal
+values compare equal. All rows of one commit reach the browser together.
+Errors     any failure rolls the shop back; the worker retries next cycle. Dry run prints the diff only.
+Tests      first run writes everything; second identical run writes 0 rows; one changed KPI writes 1 row;
+           a card removed is deleted; featured_label untouched; rollback on forced error.
+
+=====================================================================================================
+M10  LIVE DATA CLIENT     app/live.js, app/config.js, app/vendor/supabase.js            in the browser
+=====================================================================================================
+Purpose   Get the dataset from Supabase, keep it fresh, and hand M11 the same object shape as today.
+Data flow
+   M10 ==[HTTPS REST/JSON, 7 parallel GETs]==> PostgREST          (initial load, each re-read, 30 s poll)
+   Realtime ==[WebSocket, postgres_changes]==> M10 --300 ms debounce--> re-read
+   M10 --call--> K.validateDataset --> M11
+
+config.js  window.KIRANA_CONFIG = { SUPABASE_URL, SUPABASE_ANON_KEY }   public by design, committed.
+Interface  Live.start(onData, onStatus), Live.stop(), loadDataset() -> dataset object
+loadDataset()  (simplified from per-store: only 3 shops, so read everything, about 200 rows)
+   stores, store_kpis, store_peer, store_outlook, store_hourly (order hour), store_daily (order day),
+   insights (order rank)  -> assemble per store:
+     { store_id, name, area, size_band,
+       kpis:{...}, charts:{ hourly_share_pct:[24], rush_hours:[hours with is_rush],
+                            daily_28d:[{date, sales_inr, baseline_inr}] },
+       peer:{...}, outlook:{...}, insights:[...] }
+   and { schema_version:1, meta:{ dataset_id, as_of, data_through, featured:[stores with a
+   featured_label], store_count }, stores:[...] }.  Then K.validateDataset(raw, "A").
+Realtime  subscribe once; on any event start or restart a 300 ms timer; when it fires, loadDataset().
+          Channel status SUBSCRIBED -> "Live", CHANNEL_ERROR / TIMED_OUT / CLOSED -> "Reconnecting".
+Backup    setInterval 30 s -> loadDataset() when the socket is not SUBSCRIBED (and still on http(s) only).
+Errors    network error or invalid data -> keep the last good dataset, status "Reconnecting" or "Offline".
+Tests     assembly from fixture rows; malformed rows degrade per field; debounce merges many events.
+
+=====================================================================================================
+M11  DASHBOARD APP     app/app.js, app/lib.js, app/index.html, app/styles.css       in the browser
+=====================================================================================================
+Purpose   Render the dashboard from a dataset object and never show a broken page.
+Data flow   M10 ==dataset object==> app.js --textContent--> DOM            data/dataset-A.js ==> app.js (fallback)
+
+Load order  index.html -> lib.js -> data/dataset-A.js (embedded 3-shop copy, onerror ignored)
+            -> config.js -> vendor/supabase.js -> live.js -> app.js
+Change      app.js replaces `fetchDataset` (fetch of data/dataset-A.json) with M10. Everything else stays:
+            hash routing #d=A&s=<store_id>, picker (pickerSection / K.pickerLabels), refreshAfterSwap that
+            keeps scroll and open Samjhiye cards, and text inserted with textContent only.
+Data chain  live data -> last good copy in memory -> embedded dataset-A.js -> empty state.
+Indicator   small pill: Live | Reconnecting | Offline.
+file://     opened by double-click: no network use, embedded copy only (as today).
+Tests       eval/ui-fuzz.mjs still passes; kill the network and the page keeps the last data.
+
+=====================================================================================================
+M12  HOSTING AND DEPLOY     Vercel, GitHub                                    runs in the cloud
+=====================================================================================================
+Purpose   Serve the static site and redeploy it when you push.
+Data flow   you ==[git push, HTTPS]==> GitHub(main) ==[webhook]==> Vercel ==[HTTPS, CDN]==> browser
+Config      vercel.json unchanged: outputDirectory "app", framework null, no install or build command,
+            cleanUrls true. Runtime config is only app/config.js.
+Embedded fallback `app/data/dataset-A.js` shrinks to the 3 shops (done after the cleanup).
+Note        no server code, no environment variables on Vercel, no secrets there.
+(?)         that the Vercel project is linked to this repo's main branch; `git remote -v` unchecked.
+
+=====================================================================================================
+M13  CONFIG, SECRETS AND LOCAL STATE
+=====================================================================================================
+.env (gitignored; `.env.example` committed, needs `!.env.example` in .gitignore)
+   DATABASE_URL (S)   SUPABASE_URL   SUPABASE_ANON_KEY   OPENAI_API_KEY (S)
+   LLM_PROVIDER=openai   LLM_MODEL=gpt-6-luna   KIRANA_LLM_MAX_CALLS   KIRANA_LLM (off for eval)
+   LLM_TIMEOUT_S (tunable)    optional: a dedicated worker role instead of the owner role (?)
+Local files (data/cache/, gitignored)
+   worker.duckdb  tables payments, merchants, card_text         state.json  { data_through, updated_at }
+   runs.log       one JSON line per run
+Committed   pipeline/peer_reference.json, app/config.js (public values only)
+Rule        the browser only ever sees SUPABASE_URL and the anon key. The DB password and the OpenAI key
+            exist only in `.env` on the Mac. Nothing secret is printed or logged.
+
+=====================================================================================================
+M14  TEST AND EVAL HARNESS     tests/, eval/
+=====================================================================================================
+Method      test first (red, green, refactor), pytest, AAA style, 80% coverage on new Python.
+Unit        M3 loop, M4 sync, M5 parameters, M6 frozen peers, M7 `_facts`, M8 (fake client), M9 diff.
+Parity      worker output for the 3 shops == saved dataset-A.json entries (apart from generated_at),
+            including T12 for A-0056 with frozen peers.
+Eval        eval/run_eval.py with KIRANA_LLM=off still passes eval/thresholds.frozen.json.
+JS          store assembly and validation (M10), eval/ui-fuzz.mjs (M11).
+End to end  real Vercel URL over the internet; table-editor edits; failure drills (no key, bad model id,
+            worker stopped, Supabase unreachable, socket dropped). Each must leave a working page.
+Security    anon cannot read payments or write anything; no secret in `git diff` or in app/.
+
+#####################################################################################################
+PART III.  CONTRACTS, STAGES, OPEN POINTS
+#####################################################################################################
+
+3.1  ONE CONTRACT, THREE FORMS   (pipeline payload -> table columns -> what the page uses)
+-----------------------------------------------------------------------------------------------------
+ payload path                       table . column                              used by the page
+ stores[].store_id, name            stores . store_id, name                     picker, header
+ stores[].area                      stores . area (also locality, city)         header
+ stores[].size_band                 stores . size_band                          header
+ kpis.*                             store_kpis . sales_7d_inr .. repeat_rate_pct  KPI tiles
+ charts.hourly_share_pct[24]        store_hourly . hour, share_pct              hourly chart
+ charts.rush_hours[]                store_hourly . is_rush                      rush highlight
+ charts.daily_28d[28]               store_daily . day, sales_inr, baseline_inr  28-day chart
+ peer.*                             store_peer . percentile .. movement         peer badge
+ outlook.*                          store_outlook . low_inr, mid_inr, high_inr, label   next-week range
+ insights[]                         insights . (all card fields, key_numbers jsonb)     cards
+ meta.featured[]                    stores . featured_label                     picker stories
+ meta.as_of, meta.data_through      stores . as_of, data_through                "as of" text
+
+3.2  STAGES AND THE DATA PATH EACH ONE EXERCISES
+-----------------------------------------------------------------------------------------------------
+ Stage 0  local only
+          save dataset-A.json entries (baseline), write peer_reference.json, create .env and .env.example.
+ Stage 1  dataset-A.json (F) --M9==[SQL/TLS]==> result tables ==[WAL]==> Realtime ==[WS]==> M10 ==> M11
+          plus Vercel and GitHub (M12). Proves the live link end to end over the real internet.
+ Stage 2  parquet (F) --M5..M7--> M8 ==[HTTPS/JSON]==> OpenAI --> M8 --> M9 ==> result tables ==> page
+          Proves card text quality, the number check, the cache and the model id.
+ Stage 3  payments (T) ==[SQL/TLS]==> M3 --> M4 --> M5..M9 ==> result tables. Proves parity with the
+          baseline. Only then: the gated delete of the other 397 shops and the embedded copy shrinks.
+ Stage 4  everything, with hand edits in Studio, the failure drills, and the security and size checks.
+ Not built: send_payment.py, demo presets, private state tables in Supabase.
+
+3.3  DECISIONS THAT CHANGED SINCE THE FIRST DESIGN
+-----------------------------------------------------------------------------------------------------
+ 1. Change detection uses a per-shop row checksum (not just count and max id), so edits are noticed.
+ 2. The browser reads the whole 3-shop dataset on each refresh (not one store), which keeps the picker and
+    `validateDataset` exactly as they are today.
+ 3. One DuckDB file `worker.duckdb` holds payments, merchants and the text cache.
+ 4. `payments.ts` is stored as timestamptz in Asia/Kolkata and read back as naive IST.
+
+3.4  OPEN POINTS
+-----------------------------------------------------------------------------------------------------
+ (?) `gpt-6-luna` accepted by the API and the exact structured-output call (Stage 2).
+ (?) Supabase tier, Realtime enabled, direct (IPv6) or pooler (IPv4) connection (Stage 1).
+ (?) Vercel linked to main; `git remote -v` (before Stage 1).
+ (?) Exact peer columns T12 and the badge read (Stage 0, from triggers.py).
+ (?) Whether Realtime delivers every needed event with RLS and no filter (Stage 1).
+=====================================================================================================
