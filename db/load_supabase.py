@@ -18,6 +18,8 @@ from pathlib import Path
 import duckdb
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+from worker import guards  # noqa: E402
 TABLES = ["planted_events", "insights", "store_outlook", "store_peer", "store_daily",
           "store_hourly", "store_kpis", "stores"]
 
@@ -78,7 +80,9 @@ def build_rows() -> dict[str, tuple[list[str], list[list]]]:
 
 
 def run_psql(url: str, script: str) -> None:
-    subprocess.run(["psql", url, "-v", "ON_ERROR_STOP=1", "-q", "-f", script], check=True)
+    # The URL goes through the environment: on the command line it would show up in `ps`.
+    subprocess.run(["psql", "-v", "ON_ERROR_STOP=1", "-q", "-f", script],
+                   check=True, env={**os.environ, "PGDATABASE": url})
 
 
 def main() -> int:
@@ -86,6 +90,19 @@ def main() -> int:
     if not url:
         print("Set DATABASE_URL first (see the top of this file).", file=sys.stderr)
         return 1
+    try:
+        guards.require_project(url, os.environ.get("SUPABASE_PROJECT_REF", ""))
+    except guards.WrongProjectError as exc:
+        print(f"Refused: {exc}", file=sys.stderr)
+        return 1
+    try:
+        return load(url)
+    except subprocess.CalledProcessError as exc:   # its message would repeat the whole command line
+        print(f"psql failed with exit code {exc.returncode}.", file=sys.stderr)
+        return 1
+
+
+def load(url: str) -> int:
     tables = build_rows()
     with tempfile.TemporaryDirectory() as tmp:
         lines = ["\\set ON_ERROR_STOP on", "begin;",
