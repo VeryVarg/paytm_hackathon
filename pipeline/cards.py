@@ -108,13 +108,16 @@ TEMPLATES: dict[str, dict[str, Tpl]] = {
         "aaye, jabki baaki dinon mein {usual:inr}. Ye farak mahine mein lagbhag {monthly:inr} ka hai. {weekday} ko "
         "koi chhota offer ya taaza stock try kar sakte hain.", _B + "Name the weak day and the monthly gap.")},
     "T5": {"default": _t(
-        "Keep your shelves and counter ready for the {hours} rush",
-        "Your busiest hours bring the most payments, so a queue or an empty shelf costs you the most then.",
-        "Your rush is {hours}",
-        "In the last {weeks:int} weeks, {share:pct0} of your UPI sales came in just those two hours, week after week.",
+        "Be at the counter and fully stocked at {hours}; plan trips and breaks outside it",
+        "A queue or an empty shelf costs you most in these hours. The rest of the day is the better time to restock or step out.",
+        "Your rush is {hours}: {share:pct0} of your UPI sales",
+        "Over the last {weeks:int} weeks, {share:pct0} of your UPI sales landed in just those two hours, week after week. "
+        "Those are the hours to never be closed or out of stock.",
         "Aapki sabse zyada bheed {hours} ke beech hoti hai. Pichhle {weeks:int} hafte mein aapki UPI sales ka "
-        "{share:pct0} sirf in do ghanton mein aaya. Is time par dukaan aur counter taiyaar rakhiye, taaki line ya "
-        "khali shelf se sale na jaye.", _B + "Explain what a rush hour is and which hours.")},
+        "{share:pct0} sirf in do ghanton mein aaya. In ghanton mein dukaan par rahiye aur stock poora rakhiye. "
+        "Wholesaler ya bahar ke kaam baaki samay mein plan kijiye.",
+        _B + "Say these two hours are when to be at the counter and stocked, and the rest of the day is the "
+        "better time for trips and breaks. State the share of UPI sales.")},
     "T8": {"default": _t(
         "Give customers a reason to return, such as a free item on every fifth visit",
         "Customers who already know your shop are the cheapest sales to grow.",
@@ -126,16 +129,18 @@ TEMPLATES: dict[str, dict[str, Tpl]] = {
         "Matlab customer ek baar aate hain, par wapas kam aate hain. Ek chhota sa reason dijiye wapas aane ka, "
         "jaise har paanchwi baar par ek free item.", _B + "Explain repeat rate as customers who came back.")},
     "T9": {"default": _t(
-        "Message your {top_n:int} biggest lapsed regulars this week",
-        "They already know your shop, and a reminder costs nothing.",
-        "{n:int} regular customers haven't paid in {window_gap:int} days",
-        "Each of them paid you {min_visits:int}+ times in the {window_prev:int} days before that. Together they "
-        "were {share:pct0} of your UPI sales then, worth about {monthly:inr} a month.",
+        "Call or message your {top_n:int} biggest regulars who have gone quiet, this week",
+        "They already know your shop, and a quick call or message is the cheapest sale you can win back.",
+        "{n:int} regulars haven't paid in {window_gap:int} days. They used to bring about {monthly:inr} a month",
+        "Each of them paid you {min_visits:int}+ times in the {window_prev:int} days before that, then nothing for "
+        "{window_gap:int} days. Together they were {share:pct0} of your UPI sales, about {monthly:inr} a month.",
         "Ye {n:int} customers aapke regular the: pichhle {window_prev:int} din mein {min_visits:int} ya zyada baar "
         "payment kiya, par ab {window_gap:int} din se nahi aaye. Us time ye aapki UPI sales ka {share:pct0} the, "
-        "yaani mahine mein lagbhag {monthly:inr}. Inhe ek chhota sa message bhejna sabse sasta tareeka hai wapas "
+        "yaani mahine mein lagbhag {monthly:inr}. Inhe call ya message karna sabse sasta tareeka hai wapas "
         "bulane ka. Sabse zyada kharch karne wale {top_n:int} se shuru kijiye.",
-        _B + "Define lapsed regular in one sentence. Do not guess why they left.")},
+        _B + "Define a regular who has gone quiet in one sentence, say about how much they used to bring in a "
+        "month, and suggest calling or messaging the biggest ones. Never name or describe any customer. "
+        "Do not guess why they left.")},
     "T10": {
         "up": _t("Thank your new customers and invite them back this week",
                  "Customers who found you recently are easiest to turn into regulars while your shop is fresh in their mind.",
@@ -163,12 +168,13 @@ TEMPLATES: dict[str, dict[str, Tpl]] = {
         _B + "Explain dependence on a few customers without naming anyone.")},
     "T12": {"default": _t(
         "Suggest one small add-on at the counter with each payment",
-        "A small add-on on each payment lifts the average without needing extra customers.",
-        "Your average payment is {below:pct0} lower than at similar shops",
-        "Over the last {days:int} days your average UPI payment was {ticket:inr}. At similar shops it was {peer:inr}.",
+        "Shops like yours average a bigger payment. One small add-on at the counter closes part of that gap without needing more customers.",
+        "Shops like yours average {peer:inr} a payment. You average {ticket:inr}",
+        "Over the last {days:int} days your average UPI payment was {ticket:inr}. At shops like yours it was {peer:inr}, "
+        "so your payments run {below:pct0} lower.",
         "Aapka average UPI payment {ticket:inr} hai, jabki aapke jaise dusre dukaanon mein ye {peer:inr} hai, yaani "
         "aap {below:pct0} peeche hain. Counter par ek chhota extra item suggest karne se har payment thoda bada ho sakta hai.",
-        _B + "Explain average payment size compared with similar shops.")},
+        _B + "Compare the owner's average payment with shops like theirs in plain words. Do not guess why.")},
     "T13": {"default": _t(
         "Offer small combos so tiny payments add up",
         "Small payments take as long at the counter as bigger ones but bring in less.",
@@ -230,20 +236,22 @@ TEMPLATES: dict[str, dict[str, Tpl]] = {
     },
     "T21": {"default": _t(
         "Stock up for {festival} before {start_label}",
-        "Stocking early means you don't run out when customers come.",
-        "{festival} starts in {starts_in:int} days",
-        "Last year your UPI sales in this week were {uplift:pct0} above your normal level. If it repeats, that is "
+        "Your own sales record from last year shows what this week does for your shop. Stock early for that, so you don't run out.",
+        "{festival} starts in {starts_in:int} days. Last year it lifted your UPI sales {uplift:pct0}",
+        "Last year your UPI sales in this week were {uplift:pct0} above your normal level. If it repeats, expect "
         "about {extra:inr} of extra sales between {start_label} and {end_label}.",
-        "{festival_h} {starts_in:int} din mein shuru ho raha hai. Pichhle saal is hafte aapki UPI sales normal se "
+        "{festival_h} {starts_in:int} din mein shuru ho raha hai. Pichhle saal aapki apni sales is hafte normal se "
         "{uplift:pct0} zyada thi. Agar is saal bhi aisa hua, toh {start_label} se {end_label} ke beech lagbhag "
-        "{extra:inr} ki extra sales ho sakti hai. Jo saaman zyada bikta hai, use pehle se mangwa lijiye.",
-        _B + "Explain last year's festival-week uplift and what it could mean this year.")},
+        "{extra:inr} ki extra sales ho sakti hai. Apne pichhle saal ke aankdon ke hisaab se stock pehle se "
+        "mangwa lijiye.",
+        _B + "Say what last year's festival week did to this shop's own UPI sales and what it could mean this "
+        "year, in a neutral tone, so the owner stocks from the numbers.")},
 }
 IMPACT = {  # trigger -> {variant or 'default': (label template, is_monthly)}
     "T1": {"up": ("About {delta:inr} more than usual", False), "down": ("About {delta:inr} less than usual", False)},
     "T2": {"default": ("About {lost:inr} lost so far", False)},
     "T4": {"default": ("About {monthly:inr} a month", True)},
-    "T9": {"default": ("About {monthly:inr} a month", True)},
+    "T9": {"default": ("At risk: about {monthly:inr} a month", True)},
     "T21": {"default": ("About {extra:inr} extra expected", False)},
 }
 

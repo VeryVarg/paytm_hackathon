@@ -610,9 +610,9 @@
 
   function peerCard(store) {
     var p = store.peer;
-    if (!p) return add(chartCard("How you compare", "Among similar shops nearby"), placeholder("Not available", "Peer comparison will show here once the data is ready."));
+    if (!p) return add(chartCard("You vs shops like yours", "Shops of your size nearby"), placeholder("Not available", "Peer comparison will show here once the data is ready."));
     var card = el("section", "card");
-    card.appendChild(el("h3", "card-title", "How you compare"));
+    card.appendChild(el("h3", "card-title", "You vs shops like yours"));
     var head = el("div", "peer-head");
     var big = el("p", "peer-pct", p.percentile);
     big.appendChild(el("small", null, "%"));
@@ -633,7 +633,7 @@
 
   function outlookCard(store) {
     var o = store.outlook;
-    var card = chartCard("Next 7 days", "What we expect your UPI sales to be");
+    var card = chartCard("UPI money coming in, next 7 days", "Plan your stock orders around this range. Cash sales are not included.");
     if (!o) return add(card, placeholder("Not available", "The outlook will show here once the data is ready."));
     var frac = o.high > o.low ? (o.mid - o.low) / (o.high - o.low) : 0.5;
     var range = el("div", "range");
