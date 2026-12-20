@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import os
 import time
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
 from pathlib import Path
@@ -28,6 +28,10 @@ PAYMENTS_SQL = """
     select txn_id, merchant_id, ts at time zone %s as ts, amount_inr, payer_id, payer_bank, status,
            failure_reason
     from payments where merchant_id = any(%s) order by txn_id"""
+CHANGED_PAYMENTS_SQL = """
+    select txn_id, merchant_id, ts at time zone %s as ts, amount_inr, payer_id, payer_bank, status,
+           failure_reason
+    from payments where txn_id = any(%s) and merchant_id = any(%s) order by txn_id"""
 STORES_SQL = """
     select store_id as merchant_id, name, locality, city, city || '|' || locality as peer_group, size_band,
            onboarded_on::text as onboarded_on, is_holdout
@@ -94,6 +98,40 @@ def pull(
         os.replace(tmp, cache_dir / name)
     held = held_rows(cache_dir, data_through)
     return SyncReport(len(payments), held, round(time.monotonic() - started, 2))
+
+
+def apply_changes(
+    conn: psycopg.Connection, cache_dir: Path, txn_ids: Iterable[int], store_ids: Sequence[str],
+    data_through: date,
+) -> SyncReport:
+    """Refresh only the payments named in `txn_ids` in the local copy: same result as `pull`, far less data.
+
+    A row that was edited is replaced, a new one is added, and one that was deleted (or moved to a shop that
+    is not live) is dropped. The copy must already exist: start with `pull`.
+    """
+    started = time.monotonic()
+    target = cache_dir / TRANSACTIONS
+    if not target.exists():
+        raise SyncError("there is no local copy to update yet; pull the shops first")
+    wanted = sorted(set(txn_ids))
+    if wanted:
+        rows = conn.execute(CHANGED_PAYMENTS_SQL, (TIME_ZONE, wanted, list(store_ids))).fetchall()
+        changed = pd.DataFrame(rows, columns=PAYMENT_COLUMNS)
+        kept = pd.read_parquet(target)
+        kept = kept[~kept["txn_id"].isin(wanted)]
+        merged = kept if changed.empty else pd.concat([kept, changed], ignore_index=True)
+        tmp = _write_parquet(merged.sort_values("txn_id"), "payments_df", TRANSACTIONS_COPY, target)
+        os.replace(tmp, target)
+    held = held_rows(cache_dir, data_through)
+    return SyncReport(_row_count(target), held, round(time.monotonic() - started, 2))
+
+
+def _row_count(path: Path) -> int:
+    con = duckdb.connect()
+    try:
+        return int(con.execute("select count(*) from read_parquet(?)", [path.as_posix()]).fetchone()[0])
+    finally:
+        con.close()
 
 
 def held_rows(cache_dir: Path, data_through: date) -> int:

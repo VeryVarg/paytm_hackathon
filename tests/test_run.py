@@ -11,7 +11,7 @@ import psycopg
 import pytest
 
 from tests.helpers import SHOPS, seed_database, write_raw
-from worker import run, state
+from worker import listen, run, state
 from worker.config import load_settings
 
 DAY = date(2026, 12, 20)
@@ -144,7 +144,7 @@ def test_a_failed_cycle_is_logged_and_does_not_move_the_day(
 def test_watch_keeps_going_after_a_failing_cycle(world: dict[str, Any]) -> None:
     calls: list[int] = []
 
-    def flaky(last: Any) -> run.CycleOutcome:
+    def flaky(last: Any, wake: Any = None) -> run.CycleOutcome:
         calls.append(1)
         if len(calls) == 1:
             raise psycopg.OperationalError(f"connection lost {world['dsn']}")
@@ -163,7 +163,7 @@ def test_watch_keeps_going_after_a_failing_cycle(world: dict[str, Any]) -> None:
 def test_watch_passes_the_last_fingerprint_to_the_next_cycle(world: dict[str, Any]) -> None:
     seen: list[Any] = []
 
-    def record(last: Any) -> run.CycleOutcome:
+    def record(last: Any, wake: Any = None) -> run.CycleOutcome:
         seen.append(last)
         return run.CycleOutcome(fingerprint=(f"fp{len(seen)}",), ran=True)
 
@@ -330,3 +330,199 @@ def test_main_watch_uses_the_poll_interval_from_the_settings(
 
     assert run.main(["--watch"]) == 0
     assert seen["i"] == 4
+
+
+# --- push wake-ups: change one shop's rows without a fingerprint or a full copy ------------------------------
+
+def edit(world: dict[str, Any], sql: str, *params: Any) -> None:
+    with psycopg.connect(world["dsn"], autocommit=True) as conn:
+        conn.execute(sql, params)
+
+
+def first_txn(world: dict[str, Any], shop: str) -> int:
+    return scalar(world["dsn"], f"select max(txn_id) from payments where merchant_id = '{shop}'")
+
+
+def test_a_wake_up_refreshes_only_the_named_rows_and_publishes_only_their_shop(world: dict[str, Any]) -> None:
+    first = cycle(world)
+    txn = first_txn(world, "A-0040")
+    edit(world, "update payments set amount_inr = amount_inr + 30000 where txn_id = %s", txn)
+    before = scalar(world["dsn"], "select sales_7d_inr from store_kpis where store_id = 'A-0040'")
+
+    with psycopg.connect(world["dsn"]) as conn:
+        outcome = run.run_cycle(conn, world["settings"], world["paths"], first.fingerprint, run.Options(),
+                                wake=listen.Change(frozenset({"A-0040"}), frozenset({txn})))
+
+    assert outcome.ran
+    assert outcome.record["shops"] == ["A-0040"]
+    assert scalar(world["dsn"], "select sales_7d_inr from store_kpis where store_id = 'A-0040'") != before
+
+
+def test_a_wake_up_cycle_leaves_the_fingerprint_for_the_next_full_check(world: dict[str, Any]) -> None:
+    first = cycle(world)
+    txn = first_txn(world, "A-0056")
+    edit(world, "update payments set amount_inr = amount_inr + 5 where txn_id = %s", txn)
+
+    with psycopg.connect(world["dsn"]) as conn:
+        outcome = run.run_cycle(conn, world["settings"], world["paths"], first.fingerprint, run.Options(),
+                                wake=listen.Change(frozenset({"A-0056"}), frozenset({txn})))
+
+    assert outcome.fingerprint == first.fingerprint   # a later full check still sees that this shop moved on
+    later = cycle(world, first.fingerprint)
+    assert later.ran and later.record["shops"] == ["A-0056"]
+
+
+def test_the_incremental_copy_gives_the_same_published_rows_as_a_full_cycle(
+    world: dict[str, Any], tmp_path: Path
+) -> None:
+    first = cycle(world)
+    txn = first_txn(world, "A-0040")
+    edit(world, "update payments set amount_inr = amount_inr + 30000 where txn_id = %s", txn)
+    with psycopg.connect(world["dsn"]) as conn:
+        run.run_cycle(conn, world["settings"], world["paths"], first.fingerprint, run.Options(),
+                      wake=listen.Change(frozenset({"A-0040"}), frozenset({txn})))
+    pushed = scalar(world["dsn"], "select md5(string_agg(t::text, '|' order by store_id)) from store_kpis t")
+
+    fresh = cycle(world, None)   # a full cycle from scratch recomputes everything
+
+    assert fresh.record["written"]["updated"] == 0
+    assert scalar(world["dsn"], "select md5(string_agg(t::text, '|' order by store_id)) from store_kpis t") == pushed
+
+
+def test_a_wake_up_without_a_local_copy_falls_back_to_a_full_cycle(world: dict[str, Any]) -> None:
+    with psycopg.connect(world["dsn"]) as conn:
+        outcome = run.run_cycle(conn, world["settings"], world["paths"], None, run.Options(),
+                                wake=listen.Change(frozenset({"A-0040"}), frozenset({1})))
+
+    assert sorted(outcome.record["shops"]) == sorted(SHOPS)
+
+
+def test_a_wake_up_that_cannot_list_its_rows_uses_a_full_copy(world: dict[str, Any]) -> None:
+    first = cycle(world)
+    edit(world, "update payments set amount_inr = amount_inr + 30000 where merchant_id = 'A-0301'")
+
+    with psycopg.connect(world["dsn"]) as conn:
+        outcome = run.run_cycle(conn, world["settings"], world["paths"], first.fingerprint, run.Options(),
+                                wake=listen.Change(shops=None, txn_ids=None))
+
+    assert outcome.record["shops"] == ["A-0301"]
+    assert outcome.fingerprint != first.fingerprint
+
+
+def test_a_wake_up_for_a_shop_that_is_not_live_does_nothing(world: dict[str, Any]) -> None:
+    first = cycle(world)
+
+    with psycopg.connect(world["dsn"]) as conn:
+        outcome = run.run_cycle(conn, world["settings"], world["paths"], first.fingerprint, run.Options(),
+                                wake=listen.Change(frozenset({"A-9999"}), frozenset({99})))
+
+    assert not outcome.ran
+
+
+def test_watch_hands_each_wake_up_to_the_next_cycle(world: dict[str, Any]) -> None:
+    seen: list[Any] = []
+    wakes = iter([listen.Change(frozenset({"A-0040"}), frozenset({1})), None])
+
+    def record(last: Any, wake: Any = None) -> run.CycleOutcome:
+        seen.append(wake)
+        return run.CycleOutcome(fingerprint=("fp",), ran=True)
+
+    run.watch(record, world["settings"], world["paths"], interval=1, wait=lambda: next(wakes), max_cycles=3)
+
+    assert seen == [None, listen.Change(frozenset({"A-0040"}), frozenset({1})), None]
+
+
+def test_watch_waits_a_poll_interval_and_does_a_full_cycle_after_a_failure(world: dict[str, Any]) -> None:
+    seen: list[Any] = []
+    slept: list[float] = []
+
+    def flaky(last: Any, wake: Any = None) -> run.CycleOutcome:
+        seen.append(wake)
+        if len(seen) == 2:
+            raise psycopg.OperationalError("connection lost")
+        return run.CycleOutcome(fingerprint=("fp",), ran=True)
+
+    change = listen.Change(frozenset({"A-0040"}), frozenset({1}))
+    run.watch(flaky, world["settings"], world["paths"], interval=3, sleep=slept.append,
+              wait=lambda: change, max_cycles=4)
+
+    assert seen == [None, change, None, change]   # the failed change is re-checked by a full cycle, not lost
+    assert slept == [3]
+
+
+def test_watch_resyncs_after_the_listener_is_lost(world: dict[str, Any]) -> None:
+    seen: list[Any] = []
+    slept: list[float] = []
+    waits = iter([listen.ListenerLost("gone"), None])
+
+    def wait() -> Any:
+        item = next(waits)
+        if isinstance(item, Exception):
+            raise item
+        return item
+
+    def record(last: Any, wake: Any = None) -> run.CycleOutcome:
+        seen.append(wake)
+        return run.CycleOutcome(fingerprint=("fp",), ran=True)
+
+    run.watch(record, world["settings"], world["paths"], interval=2, sleep=slept.append, wait=wait, max_cycles=3)
+
+    assert seen == [None, None, None]
+    assert slept == [2]
+
+
+def test_the_session_keeps_one_connection_and_reconnects_after_a_failure(world: dict[str, Any]) -> None:
+    session = run.Session(world["settings"])
+    first = session.connection()
+
+    assert session.connection() is first
+    session.drop()
+    assert first.closed
+    second = session.connection()
+    assert second is not first and not second.closed
+    session.drop()
+
+
+def test_a_wake_up_that_touched_no_rows_does_nothing(world: dict[str, Any]) -> None:
+    first = cycle(world)
+
+    with psycopg.connect(world["dsn"]) as conn:
+        outcome = run.run_cycle(conn, world["settings"], world["paths"], first.fingerprint, run.Options(),
+                                wake=listen.Change(frozenset(), frozenset()))
+
+    assert not outcome.ran
+
+
+def test_the_listener_is_opened_when_the_database_supports_it(world: dict[str, Any]) -> None:
+    listener = run._open_listener(world["settings"])
+
+    assert listener is not None
+    listener.close()
+
+
+def test_without_push_support_the_worker_polls_instead(
+    world: dict[str, Any], monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    def refuse(*args: Any, **kwargs: Any) -> Any:
+        raise psycopg.OperationalError(f"cannot listen on {world['dsn']}")
+
+    monkeypatch.setattr(psycopg, "connect", refuse)
+
+    assert run._open_listener(world["settings"]) is None
+    assert "polling instead" in caplog.text
+    assert world["dsn"] not in caplog.text
+
+
+def test_the_watch_command_uses_push_and_stops_cleanly(
+    world: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: dict[str, Any] = {}
+
+    def fake_watch(cycle: Any, settings: Any, paths: Any, interval: float, **kwargs: Any) -> None:
+        seen["wait"] = kwargs.get("wait")
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(run, "watch", fake_watch)
+
+    assert run._watch(world["settings"], world["paths"], run.Options(), interval=1) == 0
+    assert callable(seen["wait"])

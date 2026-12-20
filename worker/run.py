@@ -28,7 +28,7 @@ from typing import Any
 
 import psycopg
 
-from worker import guards, parity, publish, scope, stage2, state, sync
+from worker import guards, listen, parity, publish, scope, stage2, state, sync
 from worker.config import ConfigError, Settings, load_settings
 
 # isort: split
@@ -40,6 +40,7 @@ ROOT = Path(__file__).resolve().parent.parent
 CACHE = ROOT / "data" / "cache"
 BASELINE = ROOT / "tests" / "fixtures" / "baseline_dataset_A_3shops.json"
 CONNECT_TIMEOUT_S = 15
+RECONCILE_S = 60.0   # with push wake-ups: after this long without news, check the database anyway
 
 
 @dataclass(frozen=True)
@@ -128,8 +129,37 @@ def _record(rows: int, held: int, day: date, report: llm_text.LlmReport, publish
 
 
 def run_cycle(conn: psycopg.Connection, settings: Settings, paths: Paths, last: sync.Fingerprint | None,
-              options: Options) -> CycleOutcome:
-    """One poll: nothing when the fingerprint equals `last`, otherwise recompute and publish."""
+              options: Options, wake: listen.Change | None = None) -> CycleOutcome:
+    """One cycle. `wake` (the database's push notification) names the rows that changed, so only those are
+    refreshed. Without it, or when it cannot name its rows, the live shops' fingerprint says what changed."""
+    if _can_refresh_rows(paths, wake):
+        return _wake_cycle(conn, settings, paths, last, options, wake)
+    return _full_cycle(conn, settings, paths, last, options)
+
+
+def _can_refresh_rows(paths: Paths, wake: listen.Change | None) -> bool:
+    return (wake is not None and wake.shops is not None and wake.txn_ids is not None
+            and (paths.cache_dir / sync.TRANSACTIONS).exists())
+
+
+def _wake_cycle(conn: psycopg.Connection, settings: Settings, paths: Paths, last: sync.Fingerprint | None,
+                options: Options, wake: listen.Change) -> CycleOutcome:
+    """Refresh just the named rows and republish just their shops. The fingerprint is left as it was, so the
+    next full check still sees that these shops moved on (and finds nothing new to write)."""
+    shops = (wake.shops or frozenset()) & scope.LIVE_STORES
+    if not shops:
+        return CycleOutcome(last, ran=False)
+    started = time.monotonic()
+    current = state.load(paths.state_file)
+    pulled = sync.apply_changes(conn, paths.cache_dir, wake.txn_ids or (), sorted(scope.LIVE_STORES),
+                                current.data_through)
+    conn.commit()
+    return _recompute_and_publish(conn, settings, paths, options, started, pulled, current, shops, last)
+
+
+def _full_cycle(conn: psycopg.Connection, settings: Settings, paths: Paths, last: sync.Fingerprint | None,
+                options: Options) -> CycleOutcome:
+    """Nothing when the fingerprint equals `last`, otherwise copy all the live shops and recompute."""
     ids = sorted(scope.LIVE_STORES)
     head = sync.fingerprint(conn, ids)
     conn.commit()
@@ -139,9 +169,17 @@ def run_cycle(conn: psycopg.Connection, settings: Settings, paths: Paths, last: 
     current = state.load(paths.state_file)
     pulled = sync.pull(conn, paths.cache_dir, ids, current.data_through)
     conn.commit()
+    return _recompute_and_publish(conn, settings, paths, options, started, pulled, current,
+                                  _changed_shops(head, last), head)
+
+
+def _recompute_and_publish(conn: psycopg.Connection, settings: Settings, paths: Paths, options: Options,
+                           started: float, pulled: sync.SyncReport, current: state.State,
+                           changed: frozenset[str] | None, head: sync.Fingerprint | None) -> CycleOutcome:
+    """Advance the day if due, rebuild numbers and text together, publish the `changed` shops (None: all)."""
     pinned = _advance(paths.cache_dir, current, options)
     payload, llm_report = _build(settings, paths, pinned.data_through)
-    shops = None if pinned != current else _changed_shops(head, last)  # a new day changes every shop
+    shops = None if pinned != current else changed  # a new day changes every shop
     published = publish.publish(_only(payload, shops), conn, dry_run=options.dry_run)
     if pinned != current and not options.dry_run:
         state.save(pinned, paths.state_file)
@@ -154,22 +192,66 @@ def run_cycle(conn: psycopg.Connection, settings: Settings, paths: Paths, last: 
     return CycleOutcome(head, ran=True, record=record)
 
 
-def watch(cycle: Callable[[sync.Fingerprint | None], CycleOutcome], settings: Settings, paths: Paths,
-          interval: float, sleep: Callable[[float], None] = time.sleep,
-          max_cycles: int | None = None) -> None:
-    """Run `cycle` forever (or `max_cycles` times). A failing cycle is logged and retried after `interval`."""
+def watch(cycle: Callable[[sync.Fingerprint | None, listen.Change | None], CycleOutcome], settings: Settings,
+          paths: Paths, interval: float, sleep: Callable[[float], None] = time.sleep,
+          max_cycles: int | None = None, wait: Callable[[], listen.Change | None] | None = None) -> None:
+    """Run `cycle` forever (or `max_cycles` times). A failing cycle is logged and retried after `interval`.
+
+    The first cycle checks everything. After that, `wait` (if given) blocks until the database says a payment
+    changed and returns what changed, or None after a quiet spell (check everything). Without `wait` the loop
+    sleeps `interval` between polls. A cycle that failed, or a lost connection, is followed by a full check,
+    so a change is never silently dropped.
+    """
     last: sync.Fingerprint | None = None
+    wake: listen.Change | None = None
     done = 0
     while max_cycles is None or done < max_cycles:
+        failed = False
         try:
-            last = cycle(last).fingerprint
+            last = cycle(last, wake).fingerprint
         except Exception as exc:  # noqa: BLE001 - one bad cycle must not stop the loop; it is logged
             message = guards.redact(f"{type(exc).__name__}: {exc}", settings.secrets())
             LOG.error("cycle failed, will retry: %s", message)
             append_log(paths.run_log, {"ts": _now(), "error": message})
+            failed = True
         done += 1
-        if max_cycles is None or done < max_cycles:
-            sleep(interval)
+        if max_cycles is not None and done >= max_cycles:
+            break
+        wake = _next_wake(wait, sleep, interval, failed)
+
+
+def _next_wake(wait: Callable[[], listen.Change | None] | None, sleep: Callable[[float], None],
+               interval: float, retry: bool) -> listen.Change | None:
+    if wait is None or retry:
+        sleep(interval)
+        return None
+    try:
+        return wait()
+    except listen.ListenerLost as exc:
+        LOG.warning("lost the connection that listens for payment changes (%s); checking everything", exc)
+        sleep(interval)
+        return None
+
+
+class Session:
+    """One long-lived database connection for the watch loop, opened again after any failure."""
+
+    def __init__(self, settings: Settings) -> None:
+        self._settings = settings
+        self._conn: psycopg.Connection | None = None
+
+    def connection(self) -> psycopg.Connection:
+        if self._conn is None or self._conn.closed:
+            self._conn = _connect(self._settings)
+        return self._conn
+
+    def drop(self) -> None:
+        conn, self._conn = self._conn, None
+        if conn is not None:
+            try:
+                conn.close()
+            except psycopg.Error:
+                LOG.debug("database connection was already closed")
 
 
 def _connect(settings: Settings) -> psycopg.Connection:
@@ -199,17 +281,42 @@ def _once(settings: Settings, paths: Paths, options: Options) -> int:
     return 0
 
 
-def _watch(settings: Settings, paths: Paths, options: Options, interval: float) -> int:
-    def cycle(last: sync.Fingerprint | None) -> CycleOutcome:
-        with _connect(settings) as conn:
-            return run_cycle(conn, settings, paths, last, options)
-
-    LOG.info("watching every %ss; pinned day %s. Ctrl-C to stop.", interval,
-             state.load(paths.state_file).data_through)
+def _open_listener(settings: Settings) -> listen.Listener | None:
+    """A listener for push notifications, or None (poll instead) when the database cannot do LISTEN here."""
+    url = settings.database_url
+    listener = listen.Listener(lambda: psycopg.connect(
+        url, autocommit=True, connect_timeout=CONNECT_TIMEOUT_S, **guards.connect_options(url)))
     try:
-        watch(cycle, settings, paths, interval)
+        listener.wait(0.01)
+    except listen.ListenerLost as exc:
+        LOG.warning("push notifications are not available (%s); polling instead", guards.redact(
+            str(exc), settings.secrets()))
+        return None
+    return listener
+
+
+def _watch(settings: Settings, paths: Paths, options: Options, interval: float) -> int:
+    session = Session(settings)
+    listener = _open_listener(settings)
+
+    def cycle(last: sync.Fingerprint | None, wake: listen.Change | None = None) -> CycleOutcome:
+        try:
+            return run_cycle(session.connection(), settings, paths, last, options, wake)
+        except Exception:
+            session.drop()   # the next cycle starts on a fresh connection
+            raise
+
+    wait = None if listener is None else (lambda: listener.wait(RECONCILE_S))
+    how = f"for pushed changes (full check every {RECONCILE_S:g}s)" if listener else f"every {interval:g}s"
+    LOG.info("watching %s; pinned day %s. Ctrl-C to stop.", how, state.load(paths.state_file).data_through)
+    try:
+        watch(cycle, settings, paths, interval, wait=wait)
     except KeyboardInterrupt:
         LOG.info("stopped")
+    finally:
+        session.drop()
+        if listener is not None:
+            listener.close()
     return 0
 
 

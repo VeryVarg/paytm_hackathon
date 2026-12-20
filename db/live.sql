@@ -32,3 +32,33 @@ do $$ begin alter publication supabase_realtime add table store_daily; exception
 do $$ begin alter publication supabase_realtime add table store_peer; exception when duplicate_object then null; end $$;
 do $$ begin alter publication supabase_realtime add table store_outlook; exception when duplicate_object then null; end $$;
 do $$ begin alter publication supabase_realtime add table insights; exception when duplicate_object then null; end $$;
+
+-- Wake the worker the moment a payment changes, instead of making it poll.
+-- One notification per statement on the channel payments_changed. The payload is a JSON list of
+-- [txn_id, merchant_id] pairs for the rows touched (old and new side of an edit), or "all" when a single
+-- statement touched more than 100 rows (the payload limit is 8000 bytes). Notifications are delivered only
+-- when the transaction commits, and only to connections that LISTEN: the API roles cannot.
+create or replace function payments_notify() returns trigger
+language plpgsql set search_path = '' as $$
+declare touched jsonb;
+begin
+  if tg_op = 'INSERT' then
+    select coalesce(jsonb_agg(jsonb_build_array(txn_id, merchant_id)), '[]') into touched from new_rows;
+  elsif tg_op = 'DELETE' then
+    select coalesce(jsonb_agg(jsonb_build_array(txn_id, merchant_id)), '[]') into touched from old_rows;
+  else
+    select coalesce(jsonb_agg(jsonb_build_array(txn_id, merchant_id)), '[]') into touched
+    from (select txn_id, merchant_id from old_rows union select txn_id, merchant_id from new_rows) both_sides;
+  end if;
+  perform pg_notify('payments_changed',
+                    case when jsonb_array_length(touched) <= 100 then touched::text else '"all"' end);
+  return null;
+end $$;
+revoke all on function payments_notify() from public, anon, authenticated;
+
+create or replace trigger payments_notify_insert after insert on payments
+  referencing new table as new_rows for each statement execute function payments_notify();
+create or replace trigger payments_notify_update after update on payments
+  referencing old table as old_rows new table as new_rows for each statement execute function payments_notify();
+create or replace trigger payments_notify_delete after delete on payments
+  referencing old table as old_rows for each statement execute function payments_notify();

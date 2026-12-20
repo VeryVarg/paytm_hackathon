@@ -128,3 +128,106 @@ def test_shops_active_on_counts_distinct_shops(db: str, tmp_path: Path) -> None:
     assert sync.shops_active_on(tmp_path, date(2026, 12, 21)) == 1
     assert sync.shops_active_on(tmp_path, DAY) == 2
     assert sync.shops_active_on(tmp_path, date(2026, 12, 22)) == 0
+
+
+# --- apply_changes: refresh only the rows that changed -------------------------------------------------------
+
+def local_rows(cache: Path) -> list[tuple]:
+    return sorted(read(cache, sync.TRANSACTIONS))
+
+
+def full_copy(db: str, tmp_path: Path, name: str) -> list[tuple]:
+    with psycopg.connect(db) as conn:
+        sync.pull(conn, tmp_path / name, LIVE, DAY)
+    return local_rows(tmp_path / name)
+
+
+def pulled(db: str, tmp_path: Path) -> Path:
+    cache = tmp_path / "cache"
+    with psycopg.connect(db) as conn:
+        sync.pull(conn, cache, LIVE, DAY)
+    return cache
+
+
+def apply(db: str, cache: Path, ids: set[int]) -> sync.SyncReport:
+    with psycopg.connect(db) as conn:
+        return sync.apply_changes(conn, cache, ids, LIVE, DAY)
+
+
+def test_an_edited_row_is_refreshed_and_the_copy_equals_a_full_pull(db: str, tmp_path: Path) -> None:
+    cache = pulled(db, tmp_path)
+    with psycopg.connect(db, autocommit=True) as conn:
+        conn.execute("update payments set amount_inr = 9999 where txn_id = 1")
+
+    apply(db, cache, {1})
+
+    assert local_rows(cache) == full_copy(db, tmp_path, "fresh")
+
+
+def test_a_new_row_appears(db: str, tmp_path: Path) -> None:
+    cache = pulled(db, tmp_path)
+    with psycopg.connect(db, autocommit=True) as conn:
+        new_id = conn.execute("""insert into payments (merchant_id, ts, amount_inr, payer_id, status)
+            values ('A-0056', '2026-12-20 12:00+05:30', 77, 5, 'SUCCESS') returning txn_id""").fetchone()[0]
+
+    report = apply(db, cache, {new_id})
+
+    assert report.rows == 5
+    assert local_rows(cache) == full_copy(db, tmp_path, "fresh")
+
+
+def test_a_deleted_row_disappears(db: str, tmp_path: Path) -> None:
+    cache = pulled(db, tmp_path)
+    with psycopg.connect(db, autocommit=True) as conn:
+        conn.execute("delete from payments where txn_id = 2")
+
+    apply(db, cache, {2})
+
+    assert 2 not in {row[0] for row in local_rows(cache)}
+    assert local_rows(cache) == full_copy(db, tmp_path, "fresh")
+
+
+def test_a_row_moved_to_a_shop_that_is_not_live_disappears(db: str, tmp_path: Path) -> None:
+    cache = pulled(db, tmp_path)
+    with psycopg.connect(db, autocommit=True) as conn:
+        conn.execute("update payments set merchant_id = 'A-9999' where txn_id = 1")
+
+    apply(db, cache, {1})
+
+    assert 1 not in {row[0] for row in local_rows(cache)}
+
+
+def test_rows_that_did_not_change_are_left_as_they_were(db: str, tmp_path: Path) -> None:
+    cache = pulled(db, tmp_path)
+    before = {row[0]: row for row in local_rows(cache)}
+    with psycopg.connect(db, autocommit=True) as conn:
+        conn.execute("update payments set amount_inr = 9999 where txn_id = 1")
+
+    apply(db, cache, {1})
+
+    after = {row[0]: row for row in local_rows(cache)}
+    assert {k: v for k, v in after.items() if k != 1} == {k: v for k, v in before.items() if k != 1}
+
+
+def test_apply_changes_reports_held_rows_like_a_full_pull(db: str, tmp_path: Path) -> None:
+    cache = pulled(db, tmp_path)
+    with psycopg.connect(db, autocommit=True) as conn:
+        conn.execute("update payments set amount_inr = 9999 where txn_id = 3")
+
+    report = apply(db, cache, {3})
+
+    assert report.held_rows == 2   # txn 3 and 4 are dated after the pinned day
+
+
+def test_apply_changes_needs_a_local_copy_to_start_from(db: str, tmp_path: Path) -> None:
+    with pytest.raises(sync.SyncError, match="no local copy"):
+        apply(db, tmp_path / "empty", {1})
+
+
+def test_an_empty_change_set_leaves_the_copy_alone(db: str, tmp_path: Path) -> None:
+    cache = pulled(db, tmp_path)
+    before = local_rows(cache)
+
+    apply(db, cache, set())
+
+    assert local_rows(cache) == before
