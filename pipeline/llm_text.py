@@ -21,7 +21,7 @@ from worker.guards import redact
 
 LOG = logging.getLogger("kirana.llm_text")
 
-PROMPT_VERSION = "v1"
+PROMPT_VERSION = "v2"
 TEXT_FIELDS = ("action_title", "why_action_works", "saw_title", "saw_evidence", "samjhiye")
 MAX_ATTEMPTS = 2                     # the first call plus one retry with the failure reasons
 MAX_COMPLETION_TOKENS = 2000         # headroom for models that spend tokens on reasoning
@@ -36,6 +36,12 @@ SYSTEM_PROMPT = (
     "and write each figure exactly as it appears in the facts. "
     "Do not guess why customers behave as they do and do not give product advice. "
     "Never use the words: guarantee, guaranteed, fraud, cheat, stole, stolen, blame, your fault. "
+    "The style example shows what the card means. Keep the same recommended action and the same practical "
+    "advice in action_title, why_action_works and the last sentence of samjhiye: change the wording, "
+    "never the advice, and add no advice of your own. "
+    "action_title must be something the owner can do, starting with a verb, never just a description. "
+    "saw_evidence states the facts; do not define terms there. "
+    "Avoid jargon such as uplift. "
     "Keep every field within its character limit. Reply with JSON only."
 )
 

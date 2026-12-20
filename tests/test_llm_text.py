@@ -378,3 +378,12 @@ def test_an_empty_completion_is_an_error_not_a_blank_card() -> None:
 
     with pytest.raises(llm_text.LlmError):
         call([{"role": "user", "content": "hi"}])
+
+
+def test_the_prompt_tells_the_model_to_keep_the_template_advice() -> None:
+    llm = FakeLlm(GOOD)
+
+    make_rewriter(llm)(make_card())
+
+    system = llm.requests[0][0]["content"]
+    assert "same recommended action" in system and "starting with a verb" in system
