@@ -33,6 +33,7 @@ class Features:
     micro: pd.DataFrame       # weekly share of payments under Rs 20 (k = 0..3)
     bank: pd.DataFrame        # per store x payer bank: recent vs base failures
     class_daily: pd.DataFrame  # last 42 days: sales split regular vs walk-in
+    week_mix: pd.DataFrame    # last 7 days: merchant_id, new_rev (first-time payers), returning_rev
     data_through: date = DATA_THROUGH  # last day counted; every window ends here
     as_of: date = AS_OF                # the owner's "today": the day after data_through
 
@@ -103,7 +104,7 @@ def load_features(raw_dir: Path, data_through: date = DATA_THROUGH) -> Features:
                 / nullif(sum(rev28), 0) top10_share28
         from payer p group by p.merchant_id""").df()
     lapsed_top = con.execute(f"""
-        select merchant_id, payer_id, rev_prior, n_prior,
+        select merchant_id, payer_id, rev_prior, n_prior, date_diff('day', last_d, {T}) days_silent,
                row_number() over (partition by merchant_id order by rev_prior desc) r
         from payer where {lapsed}
         qualify r <= 10""").df()
@@ -144,8 +145,16 @@ def load_features(raw_dir: Path, data_through: date = DATA_THROUGH) -> Features:
             coalesce(sum(amount_inr) filter (where p.n_prior < 3), 0) walk
         from tx t join payer p using (merchant_id, payer_id)
         where t.d > {T} - 42 group by 1, 2""").df()
+    # Last 7 days of payments split by whether the payer's first-ever payment to the store fell in those days
+    # (the same "new" as `newcust` week 0).
+    week_mix = con.execute(f"""
+        select t.merchant_id,
+            coalesce(sum(amount_inr) filter (where p.first_d > {T} - 7), 0) new_rev,
+            coalesce(sum(amount_inr) filter (where p.first_d <= {T} - 7), 0) returning_rev
+        from tx t join payer p using (merchant_id, payer_id)
+        where t.d > {T} - 7 group by 1""").df()
     merchants = con.execute("select * from merchants").df()
     con.close()
     return Features(merchants, daily, weekly, hourly, cust, lapsed_top, newcust,
-                    festival, stockup, micro, bank, class_daily, data_through,
+                    festival, stockup, micro, bank, class_daily, week_mix, data_through,
                     data_through + timedelta(days=1))

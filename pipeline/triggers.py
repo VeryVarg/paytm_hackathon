@@ -263,6 +263,8 @@ def t8_t9_t10_t11(ctx, out: list) -> None:
     wide = {k: nc.pivot(index="merchant_id", columns="wk", values=col).reindex(ctx.ids).reindex(
         columns=range(5)).fillna(0.0) for k, col in (("uniq", "uniq"), ("new", "new"))}
     top_spend = ctx.f.lapsed_top.groupby("merchant_id")["rev_prior"].sum()
+    lapsed_rows = {sid: g.sort_values("r") for sid, g in ctx.f.lapsed_top.groupby("merchant_id")}
+    week_mix = ctx.f.week_mix.set_index("merchant_id")
     for i, sid in enumerate(ctx.ids):
         if ctx.WN[i, 0] < TH["min_weekly_txn"]:
             continue
@@ -279,9 +281,12 @@ def t8_t9_t10_t11(ctx, out: list) -> None:
         if n >= TH["t9_n"] or (share >= TH["t9_share"] and n >= TH["t9_n_share"]):
             monthly = rev_l / 60 * 30
             top_n = min(10, n)
+            lapsed_payers = [dict(payer_id=int(r.payer_id), monthly=float(r.rev_prior) / 60 * 30,
+                                  days_silent=int(r.days_silent))
+                             for r in lapsed_rows[sid].head(top_n).itertuples()] if sid in lapsed_rows else []
             _fire(out, sid, "T9", 0.5 + share * 2, monthly, monthly, "attention", n=n, share=share * 100,
                   monthly=monthly, top_n=top_n, top_monthly=float(top_spend.get(sid, 0)) / 60 * 30,
-                  window_prev=60, window_gap=21, min_visits=3)
+                  window_prev=60, window_gap=21, min_visits=3, lapsed_payers=lapsed_payers)
         # T10 new-customer swing
         u, nw = wide["uniq"].loc[sid].to_numpy(), wide["new"].loc[sid].to_numpy()
         if u[0] >= TH["t10_uniq"] and np.all(u[1:] > 0):
@@ -291,7 +296,9 @@ def t8_t9_t10_t11(ctx, out: list) -> None:
             if abs(diff) >= TH["t10_diff"]:
                 _fire(out, sid, "T10", abs(diff) / 0.25, abs(diff) * ctx.W[i, 0] * 2, None,
                       "positive" if diff > 0 else "attention", up=bool(diff > 0), new_now=int(nw[0]),
-                      share_now=sh[0] * 100, share_usual=base * 100, customers=int(u[0]))
+                      share_now=sh[0] * 100, share_usual=base * 100, customers=int(u[0]),
+                      new_inr=float(week_mix["new_rev"].get(sid, 0.0)),
+                      returning_inr=float(week_mix["returning_rev"].get(sid, 0.0)))
         # T11 concentration
         if (p.at[sid, "peer_ok"] and s["top10"] >= TH["t11_share"]
                 and s["top10"] >= s["peer_top10_med"] + TH["t11_gap"]):

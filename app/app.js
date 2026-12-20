@@ -80,6 +80,7 @@
   var ICON_CHEVRON = [["path", { d: "M6 9l6 6 6-6" }]];
   var ICON_INFO = [["circle", { cx: 12, cy: 12, r: 10 }], ["path", { d: "M12 16v-4" }], ["path", { d: "M12 8h.01" }]];
   var ICON_CHECK = [["path", { d: "M22 11.1V12a10 10 0 1 1-5.9-9.1" }], ["path", { d: "M22 4 12 14 9 11" }]];
+  var ICON_PHONE = [["path", { d: "M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z" }]];
 
   // Polite screen-reader message in the page's status region.
   function announce(text) {
@@ -378,7 +379,8 @@
     return sec;
   }
 
-  function samjhiyeBlock(text, key) {
+  // A bordered row that opens and closes in place; its open state survives a redraw (state.expanded).
+  function expandable(label, iconParts, content, key) {
     var open = state.expanded.has(key);
     var n = ++state.uid;
     var box = el("div", "samjhiye" + (open ? " open" : ""));
@@ -388,16 +390,13 @@
     btn.setAttribute("data-key", key);
     btn.setAttribute("aria-expanded", open ? "true" : "false");
     btn.setAttribute("aria-controls", "sj-panel-" + n);
-    add(btn, icon(ICON_INFO, 20, "ico"), el("span", "grow", "Know more"), icon(ICON_CHEVRON, 20, "chev"));
+    add(btn, icon(iconParts, 20, "ico"), el("span", "grow", label), icon(ICON_CHEVRON, 20, "chev"));
 
     var panel = el("div", "samjhiye-panel");
     panel.id = "sj-panel-" + n;
     panel.setAttribute("role", "region");
     panel.setAttribute("aria-labelledby", btn.id);
-    var inner = el("div", "samjhiye-inner");
-    var p = el("p", "samjhiye-text", text);
-    p.setAttribute("lang", "hi-Latn");
-    add(panel, add(inner, p));
+    add(panel, add(el("div", "samjhiye-inner"), content));
 
     btn.addEventListener("click", function () {
       var now = !box.classList.contains("open");
@@ -408,7 +407,85 @@
     return add(box, btn, panel);
   }
 
-  function insightCard(ins, rank, key) {
+  function samjhiyeBlock(text, key) {
+    var p = el("p", "samjhiye-text", text);
+    p.setAttribute("lang", "hi-Latn");
+    return expandable("Know more", ICON_INFO, p, key);
+  }
+
+  // ---------- graphs inside the insight cards (drawn from the card's own numbers and the shop's live tables) ----------
+
+  function compareBars(c) {
+    var box = el("div", "cmp");
+    add(box, el("h3", "card-title", "Average payment"), el("p", "card-sub", "Last 28 days, you against shops like yours"));
+    var max = Math.max(c.ticket, c.peer) || 1;
+    [["You", c.ticket, "cmp-you"], ["Shops like yours", c.peer, "cmp-peer"]].forEach(function (r) {
+      var bar = el("span", "cmp-bar " + r[2]);
+      bar.style.width = Math.max(r[1] > 0 ? 3 : 0, (r[1] / max) * 100).toFixed(1) + "%";
+      add(box, add(el("div", "cmp-row"), el("span", "cmp-label", r[0]), add(el("span", "cmp-track"), bar), el("span", "cmp-val", K.formatINR(r[1]))));
+    });
+    box.setAttribute("role", "img");
+    box.setAttribute("aria-label", "Average payment: you " + K.formatINR(c.ticket) + ", shops like yours " + K.formatINR(c.peer));
+    return box;
+  }
+
+  function regularsList(rows, key) {
+    var list = el("ul", "regulars");
+    rows.forEach(function (r) {
+      add(list, add(el("li", "regulars-row"),
+        el("span", "regulars-id", "Customer " + r.payerId),
+        el("span", "regulars-meta", "Used to spend about " + K.formatINR(r.monthly) + " a month \u00B7 last paid " + r.daysSilent + " days ago")));
+    });
+    var label = "See the " + rows.length + " regular" + (rows.length === 1 ? "" : "s") + " to call";
+    return expandable(label, ICON_PHONE, list, key);
+  }
+
+  function newReturningPie(c) {
+    var box = el("div", "pie-wrap");
+    add(box, el("h3", "card-title", "Payments received this week"), el("p", "card-sub", "Last 7 days, from new customers and returning ones"));
+    var total = c.newInr + c.returningInr;
+    var parts = [["New customers", c.newInr, "pie-new", "sw-new"], ["Returning customers", c.returningInr, "pie-ret", "sw-ret"]];
+    var S = 120, R = 56, C = S / 2, angle = -Math.PI / 2;
+    var summary = parts.map(function (p) { return p[0] + " " + K.formatINR(p[1]); }).join(", ");
+    var svg = svgEl("svg", { "class": "pie", viewBox: "0 0 " + S + " " + S, role: "img", "aria-label": "Pie chart of payments received in the last 7 days: " + summary });
+    parts.forEach(function (p) {
+      var frac = p[1] / total;
+      if (!(frac > 0)) return;
+      if (frac >= 0.9999) { svgEl("circle", { "class": "slice " + p[2], cx: C, cy: C, r: R }, svg); return; }
+      var next = angle + frac * 2 * Math.PI;
+      var x1 = C + R * Math.cos(angle), y1 = C + R * Math.sin(angle), x2 = C + R * Math.cos(next), y2 = C + R * Math.sin(next);
+      svgEl("path", { "class": "slice " + p[2], d: "M" + C + " " + C + " L" + x1.toFixed(2) + " " + y1.toFixed(2) + " A" + R + " " + R + " 0 " + (frac > 0.5 ? 1 : 0) + " 1 " + x2.toFixed(2) + " " + y2.toFixed(2) + " Z" }, svg);
+      angle = next;
+    });
+    var legend = el("ul", "legend legend-col");
+    parts.forEach(function (p) {
+      legend.appendChild(legendItem(p[3], p[0] + " \u00B7 " + K.formatINR(p[1]) + " (" + Math.round((p[1] / total) * 100) + "%)"));
+    });
+    return add(box, add(el("div", "pie-row"), svg, legend));
+  }
+
+  // The graph that belongs to a card, or null. A missing or malformed number just means no graph.
+  function insightVisual(ins, store, key) {
+    var c = ins.chart || {}, node = null;
+    try {
+      if (ins.triggerId === "T5" && store.hourly) node = hourlyCard(store, true);
+      else if (ins.triggerId === "T21" && store.outlook) node = outlookCard(store, true);
+      else if (ins.triggerId === "T12" && typeof c.ticket === "number" && typeof c.peer === "number") node = compareBars(c);
+      else if (ins.triggerId === "T9" && c.lapsedPayers) node = regularsList(c.lapsedPayers, key + "|calls");
+      else if (ins.triggerId === "T10" && typeof c.newInr === "number") node = newReturningPie(c);
+    } catch (e) {
+      report(e);
+      node = null;
+    }
+    // The regulars list is already a bordered row of its own, so it gets no second box around it.
+    return node ? add(el("div", ins.triggerId === "T9" ? "visual visual-bare" : "visual"), node) : null;
+  }
+
+  function hasInsight(store, triggerId) {
+    return store.insights.some(function (i) { return i.triggerId === triggerId; });
+  }
+
+  function insightCard(ins, rank, key, store) {
     var card = el("article", "card insight tone-" + ins.tone);
     var body = el("div", "insight-body");
     var top = el("div", "tone-row");
@@ -420,11 +497,10 @@
     if (ins.impactLabel) body.appendChild(el("span", "impact", ins.impactLabel));
     if (ins.why) body.appendChild(el("p", "insight-why", ins.why));
 
-    var saw = el("div", "saw");
-    saw.appendChild(el("p", "saw-label", "What we saw"));
-    if (ins.sawTitle) saw.appendChild(el("p", "saw-title", ins.sawTitle));
-    if (ins.sawEvidence) saw.appendChild(el("p", "saw-evidence", ins.sawEvidence));
-    body.appendChild(saw);
+    var fact = ins.sawTitle || ins.sawEvidence;
+    if (fact) body.appendChild(el("p", "insight-fact", fact));
+    var visual = insightVisual(ins, store, key);
+    if (visual) body.appendChild(visual);
     if (ins.samjhiye) body.appendChild(samjhiyeBlock(ins.samjhiye, key));
     card.appendChild(body);
     return card;
@@ -442,7 +518,7 @@
     }
     store.insights.forEach(function (ins, i) {
       var key = state.datasetId + "|" + store.id + "|" + ins.id;
-      sec.appendChild(guard("Insight " + (i + 1), function () { return insightCard(ins, i + 1, key); }));
+      sec.appendChild(guard("Insight " + (i + 1), function () { return insightCard(ins, i + 1, key, store); }));
     });
     return sec;
   }
@@ -507,10 +583,11 @@
   // The two charts share one card, separated by a hairline.
   function chartsGroupCard(store) {
     var card = el("section", "card card-group");
-    add(card,
-      guard("Sales by hour", function () { return hourlyCard(store, true); }),
-      el("div", "card-divider"),
-      guard("Last 28 days", function () { return trendCard(store, true); }));
+    // The hourly chart moves into the rush-hour card when the shop has one.
+    if (!(store.hourly && hasInsight(store, "T5"))) {
+      add(card, guard("Sales by hour", function () { return hourlyCard(store, true); }), el("div", "card-divider"));
+    }
+    add(card, guard("Last 28 days", function () { return trendCard(store, true); }));
     return card;
   }
 
@@ -631,9 +708,9 @@
     return card;
   }
 
-  function outlookCard(store) {
+  function outlookCard(store, plain) {
     var o = store.outlook;
-    var card = chartCard("UPI money coming in, next 7 days", "Plan your stock orders around this range. Cash sales are not included.");
+    var card = chartCard("UPI money coming in, next 7 days", "Plan your stock orders around this range. Cash sales are not included.", plain);
     if (!o) return add(card, placeholder("Not available", "The outlook will show here once the data is ready."));
     var frac = o.high > o.low ? (o.mid - o.low) / (o.high - o.low) : 0.5;
     var range = el("div", "range");
@@ -685,7 +762,10 @@
           ["Charts", function () { return chartsGroupCard(store); }],
           ["How you compare", function () { return peerCard(store); }],
           ["Next 7 days", function () { return outlookCard(store); }]
-        ];
+        ].filter(function (s) {
+          // The next-7-days range moves into the festival card when the shop has one.
+          return !(s[0] === "Next 7 days" && store.outlook && hasInsight(store, "T21"));
+        });
         sections.forEach(function (s, i) {
           var node = guard(s[0], s[1]);
           if (o.animate) { node.classList.add("rise"); node.style.setProperty("--i", String(i)); }

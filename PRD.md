@@ -169,7 +169,7 @@ Each trigger has a template with typed slots. The card layout, top to bottom:
 
 1. **Action** (headline, English). *Message your 42 lapsed regulars this week.*
 2. **Why the action works** (English). *They already know your shop, and a reminder costs nothing.*
-3. **What we saw** (title and evidence combined, English). *42 regular customers haven't paid in 3 weeks. Each paid you 3+ times in the 60 days before, none in the last 21 days, and together they were 11% of your UPI sales.*
+3. **The fact and its graph** (a one-line English headline, then one graph drawn from live data). *42 regular customers haven't paid in 3 weeks.* Below it: the sales-by-hour bars (T5), the next-7-days range (T21), your average payment against shops like yours (T12), an expandable list of the regulars to call (T9), or a pie of new against returning customers' payments (T10). There is no separate "What we saw" block.
 4. **"Samjhiye"** (expandable). Hinglish in Roman script only, explaining the insight in plain words.
 
 ### The explainer brief
@@ -280,7 +280,7 @@ The V1 pipeline also records the baseline's forecast error (WAPE). That number i
 | **Insight quality** | Is it useful and clear? | Human rubric on a sample: correct, relevant, actionable, clear, right tone | Prototype: you and 2 colleagues rate 30 cards. Pilot: owners and field staff |
 | **App robustness** | Does the screen survive bad data? | Fuzz set: empty file, wrong types, missing fields, huge values, HTML in text, 1 store, 10,000 stores | Zero crashes or blank screens |
 
-Guardrail checks: numeric faithfulness (every number in text matches the data), no Devanagari characters, no Hinglish in the action, why-it-works or evidence text, no individual payer identity, peer groups of at least 30, no product claims, tone and length limits, and the 3-a-week cap and cooldowns.
+Guardrail checks: numeric faithfulness (every number in text matches the data), no Devanagari characters, no Hinglish in the action, why-it-works or evidence text, no payer identity in any text the model writes (the T9 call list is data drawn separately, never model text), peer groups of at least 30, no product claims, tone and length limits, and the 3-a-week cap and cooldowns.
 
 Evaluations run automatically after every pipeline change, and a drop in any bar fails the run.
 
@@ -288,7 +288,7 @@ Evaluations run automatically after every pipeline change, and a drop in any bar
 
 ## 13. Privacy and compliance
 
-- Payer IDs are hashed. Owners never see individual payer identities, only counts and aggregates.
+- Payer IDs are hashed. The lapsed-regulars card (T9) lists up to 10 of the owner's own lapsed regulars by that hashed ID, with what each used to spend a month and how many days since their last payment, so the owner knows who to call. In the demo these are synthetic IDs. In production the owner would see the customer's own UPI handle or phone, which needs the consent design below. Every other card shows only counts and aggregates. The IDs are never sent to the text model.
 - Peer comparisons use groups of at least 30 stores and never name other stores.
 - The demo uses **synthetic data only**. If a real anonymised sample is arranged for the final check, it is run **locally only** and never placed in anything that is hosted or shared.
 - Production needs a consent and purpose-limitation design under India's DPDP Act. That work is outside V1 and is flagged for the pilot.
@@ -370,7 +370,7 @@ An honest note: the full scope above is aggressive for one night. The P0 set is 
 | Datasets built backwards from outcomes | User |
 | No refunds, retries, test transactions, handle changes or shared handles | User |
 | Payment-health insights removed from the demo; T16, T17, T18 dropped | User, after review |
-| Card order: action, why it works, what we saw, Samjhiye | User |
+| Card order: action, why it works, the fact with its graph, Samjhiye ("What we saw" block removed) | User |
 | Dropdown switches between three dataset pages | User |
 | Inter font; Paytm colours from brandcolorcode.com | User |
 | Local prototype on a laptop, no shared hosted file | User |
