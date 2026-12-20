@@ -85,9 +85,31 @@ The app must still survive any deviation (see PRD §10, robustness requirements)
   "saw_title": "Sales were below normal for 4 days in a row",          // 3a. English, <= 110 chars
   "saw_evidence": "UPI sales were ₹5,200 a day against a usual ₹7,600 ...",   // 3b. English, <= 320 chars
   "samjhiye": "Pichhle 4 din se aapki sales roz ke mukable kam rahi ...",    // 4. Hinglish, ROMAN script only, <= 500 chars, or null
-  "key_numbers": { "days_below": 4, "daily_actual_inr": 5200, "daily_usual_inr": 7600 }   // flat map of number values used in the text (for guardrail checks); app does not display it
+  "key_numbers": { "days_below": 4, "daily_actual_inr": 5200, "daily_usual_inr": 7600 }   // numbers used in the text (guardrail checks); a few keys also feed the card's graph, see below
 }
 ```
+
+### Graph inside a card
+
+Each insight card shows one graph under its `saw_title` headline (there is no separate "What we saw" block; `saw_evidence` is only shown when `saw_title` is missing). The graph is chosen by `trigger_id` and drawn from live data, so it moves when the published rows change:
+
+| `trigger_id` | Graph | Data |
+|---|---|---|
+| `T5` | Sales by hour, rush hours highlighted | the store's `hourly` (`store_hourly` table) |
+| `T21` | Next-7-days range: low, most likely, high | the store's `outlook` (`store_outlook` table) |
+| `T12` | Two bars: your average payment vs shops like yours | `key_numbers.ticket`, `key_numbers.peer` |
+| `T9` | Expandable list of lapsed regulars to call | `key_numbers.lapsed_payers` |
+| `T10` | Pie: payments from new vs returning customers, last 7 days | `key_numbers.new_inr`, `key_numbers.returning_inr` |
+
+Extra `key_numbers` keys (all optional; if missing or malformed the card simply shows no graph):
+```jsonc
+"lapsed_payers": [ { "payer_id": "7019261661310397212",  // digits as a STRING: real ids have 19 digits, more than a JSON number keeps exactly
+                     "monthly_inr": 980,                  // what they used to spend a month, rounded rupees
+                     "days_silent": 29 } ],               // days since their last payment; at most 10, biggest spenders first
+"new_inr": 4200,        // last 7 days: payments from payers whose first-ever payment to this store was in those days
+"returning_inr": 9800   // last 7 days: payments from everyone else
+```
+`lapsed_payers` and the pie numbers are never sent to the text model.
 
 ## Rules the app can rely on (and must not trust blindly)
 - English fields never contain Devanagari. `samjhiye` never contains Devanagari.
@@ -99,5 +121,5 @@ The app must still survive any deviation (see PRD §10, robustness requirements)
 ## Card layout (top to bottom, from PRD §8)
 1. `action_title` (headline)
 2. `why_action_works`
-3. `saw_title` + `saw_evidence` (combined block, labelled "What we saw")
+3. `saw_title` as a one-line headline (`saw_evidence` only if there is no title), then the card's graph (see "Graph inside a card")
 4. Expandable "Samjhiye" card showing `samjhiye`

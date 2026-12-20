@@ -296,6 +296,34 @@
 
   // ---------- normalisation ----------
 
+  var MAX_LAPSED_ROWS = 10;
+  var MAX_LAPSED_SCAN = 100;
+  var PAYER_ID_TEST = /^[0-9]{1,20}$/;
+
+  // The few numbers the app draws inside a card (average-payment bars, regulars list, new-vs-returning pie).
+  // All optional: anything missing or malformed becomes null and that card simply shows no graph.
+  function normalizeChart(keyNumbers) {
+    var out = { ticket: null, peer: null, lapsedPayers: null, newInr: null, returningInr: null };
+    if (!isObject(keyNumbers)) return out;
+    var ticket = money(get(keyNumbers, "ticket")), peer = money(get(keyNumbers, "peer"));
+    if (ticket !== null && peer !== null) { out.ticket = ticket; out.peer = peer; }
+    var rows = get(keyNumbers, "lapsed_payers");
+    if (Array.isArray(rows)) {
+      var list = [];
+      for (var i = 0; i < rows.length && i < MAX_LAPSED_SCAN && list.length < MAX_LAPSED_ROWS; i++) {
+        var id = get(rows[i], "payer_id");
+        var monthly = money(get(rows[i], "monthly_inr")), days = count(get(rows[i], "days_silent"));
+        // The id is exact text: real ones have 19 digits, too many for a JavaScript number.
+        var idOk = typeof id === "string" && PAYER_ID_TEST.test(id);
+        if (idOk && monthly !== null && days !== null) list.push({ payerId: id, monthly: monthly, daysSilent: days });
+      }
+      if (list.length) out.lapsedPayers = list;
+    }
+    var fresh = money(get(keyNumbers, "new_inr")), again = money(get(keyNumbers, "returning_inr"));
+    if (fresh !== null && again !== null && fresh + again > 0) { out.newInr = fresh; out.returningInr = again; }
+    return out;
+  }
+
   function normalizeInsight(raw, index) {
     if (!isObject(raw)) return null;
     var actionTitle = cleanText(get(raw, "action_title"), LIMITS.actionTitle);
@@ -316,6 +344,7 @@
       why: cleanText(get(raw, "why_action_works"), LIMITS.why),
       sawTitle: sawTitle,
       sawEvidence: sawEvidence,
+      chart: normalizeChart(get(raw, "key_numbers")),
       samjhiye: cleanSamjhiye(get(raw, "samjhiye"))
     };
   }

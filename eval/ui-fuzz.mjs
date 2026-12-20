@@ -428,6 +428,41 @@ run("good Hinglish samjhiye passes through; overlong is truncated to 500", () =>
   const long = okCard({ samjhiye: "kam rahi. ".repeat(500) }).samjhiye;
   assert.ok(long.length <= 500 && long.endsWith("…"));
 });
+// ---------- in-card chart data (from the card's key_numbers) ----------
+const NO_CHART = { ticket: null, peer: null, lapsedPayers: null, newInr: null, returningInr: null };
+run("a card without chart numbers gets an all-null chart object", () => {
+  assert.deepEqual(okCard({}).chart, NO_CHART);
+  for (const kn of [null, undefined, "x", 5, [], { ticket: "50" }]) assert.deepEqual(okCard({ key_numbers: kn }).chart, NO_CHART);
+});
+run("average-payment numbers (ticket, peer) pass through when valid", () => {
+  assert.deepEqual(okCard({ key_numbers: { ticket: 50, peer: 120, junk: "x" } }).chart, { ...NO_CHART, ticket: 50, peer: 120 });
+  assert.deepEqual(okCard({ key_numbers: { ticket: -5, peer: NaN } }).chart, NO_CHART);
+});
+run("lapsed payers: valid rows kept, bad rows dropped, at most 10", () => {
+  const row = (i, over = {}) => ({ payer_id: String(1000 + i), monthly_inr: 500 + i, days_silent: 21 + i, ...over });
+  const good = okCard({ key_numbers: { lapsed_payers: [row(0), row(1)] } }).chart.lapsedPayers;
+  assert.deepEqual(good, [{ payerId: "1000", monthly: 500, daysSilent: 21 }, { payerId: "1001", monthly: 501, daysSilent: 22 }]);
+  // a 19-digit id must survive exactly, which a JavaScript number cannot do
+  assert.equal(okCard({ key_numbers: { lapsed_payers: [row(0, { payer_id: "7019261661310397123" })] } }).chart.lapsedPayers[0].payerId, "7019261661310397123");
+  const bad = [row(0, { payer_id: 12 }), row(1, { payer_id: "1.5" }), row(2, { payer_id: "-3" }), row(3, { payer_id: "" }), row(4, { payer_id: "1".repeat(21) }), row(5, { payer_id: "12a" }), row(6, { monthly_inr: NaN }), row(7, { days_silent: -1 }), null, "x", 7];
+  assert.equal(okCard({ key_numbers: { lapsed_payers: bad } }).chart.lapsedPayers, null);
+  const many = Array.from({ length: 30 }, (_, i) => row(i));
+  assert.equal(okCard({ key_numbers: { lapsed_payers: many } }).chart.lapsedPayers.length, 10);
+  for (const v of [null, "x", 5, {}, []]) assert.equal(okCard({ key_numbers: { lapsed_payers: v } }).chart.lapsedPayers, null);
+});
+run("new vs returning amounts need both numbers; a zero total is not drawn", () => {
+  assert.deepEqual(okCard({ key_numbers: { new_inr: 1200, returning_inr: 8800 } }).chart, { ...NO_CHART, newInr: 1200, returningInr: 8800 });
+  assert.deepEqual(okCard({ key_numbers: { new_inr: 1200 } }).chart, NO_CHART);
+  assert.deepEqual(okCard({ key_numbers: { new_inr: 0, returning_inr: 0 } }).chart, NO_CHART);
+  assert.deepEqual(okCard({ key_numbers: { new_inr: -1, returning_inr: 5 } }).chart, NO_CHART);
+});
+run("hostile key_numbers never throw and never pollute", () => {
+  const evil = JSON.parse('{"__proto__":{"polluted3":1},"lapsed_payers":[{"payer_id":"1","__proto__":{"polluted4":1},"monthly_inr":1e999,"days_silent":3}],"ticket":1e999}');
+  const c = okCard({ key_numbers: evil });
+  assert.equal({}.polluted3, undefined);
+  assert.equal({}.polluted4, undefined);
+  assert.ok(c.chart.ticket === null || c.chart.ticket <= 1e9);
+});
 run("no Devanagari anywhere in the validated output of a hostile dataset", () => {
   const dev = "नमस्ते";
   const hostile = store("A-1", { name: dev + "Store", area: dev, peer: { percentile: 5, tier_label: dev + "Top" }, outlook: { low_inr: 1, mid_inr: 2, high_inr: 3, label: dev + "x" }, insights: [insight(1, { action_title: dev + "act", why_action_works: dev, saw_title: dev + "s", saw_evidence: dev + "e", samjhiye: dev })] });

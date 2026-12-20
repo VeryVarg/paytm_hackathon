@@ -336,6 +336,18 @@ def _clean(text: str) -> str:
     return re.sub(r"\s+([.,;:])", r"\1", re.sub(r"\s+", " ", text)).strip()
 
 
+def chart_data(f: Fired) -> dict:
+    """Extra numbers the app draws inside a card (a list or a pie). Never part of the card text or the model prompt."""
+    s = f.slots
+    if f.trigger_id == "T9":
+        # payer_id is sent as text: real IDs are 19 digits, which a JavaScript number cannot hold exactly.
+        return {"lapsed_payers": [dict(payer_id=str(p["payer_id"]), monthly_inr=int(round(p["monthly"])),
+                                       days_silent=p["days_silent"]) for p in s.get("lapsed_payers", [])]}
+    if f.trigger_id == "T10":
+        return {"new_inr": int(round(s["new_inr"])), "returning_inr": int(round(s["returning_inr"]))}
+    return {}
+
+
 def render(f: Fired) -> dict:
     slots = {**f.slots, **enrich(f)}
     tpl = TEMPLATES[f.trigger_id][variant(f)]
@@ -351,7 +363,7 @@ def render(f: Fired) -> dict:
         card["impact_label"] = out(spec[0])
         if spec[1] and f.impact_inr is not None:
             card["impact_inr_month"] = int(round(f.impact_inr))
-    card["key_numbers"] = dict(fmt.used)
+    card["key_numbers"] = {**fmt.used, **chart_data(f)}
     card["_tokens"] = sorted(fmt.tokens)
     card["_facts"] = dict(fmt.facts)
     card["_brief"] = tpl.brief

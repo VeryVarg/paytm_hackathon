@@ -219,9 +219,32 @@ button, select { font-family: inherit; }
 }
 
 .saw { margin-top: 14px; padding: 14px; border-radius: 14px; background: var(--neutral-50); border: 1px solid var(--line); }
-.saw-label { margin: 0 0 4px; font-size: 13px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--ink-3); }
-.saw-title { margin: 0; font-size: 15px; line-height: 1.4; font-weight: 600; color: var(--ink); overflow-wrap: anywhere; }
-.saw-evidence { margin: 4px 0 0; font-size: 14px; line-height: 1.5; color: #34406A; overflow-wrap: anywhere; }
+.insight-fact { margin: 14px 0 0; font-size: 15px; line-height: 1.4; font-weight: 600; color: var(--ink); overflow-wrap: anywhere; }
+/* The graph that replaces "What we saw": one chart, list or pie per card. */
+.visual { margin-top: 12px; padding: 14px; border-radius: 14px; background: var(--neutral-50); border: 1px solid var(--line); }
+.visual .chart { margin: 0; }
+.visual-bare { padding: 0; border: 0; background: none; }
+.visual-bare .samjhiye { margin-top: 0; }
+.cmp-row { display: grid; grid-template-columns: 112px 1fr auto; align-items: center; gap: 10px; margin-top: 10px; font-size: 14px; }
+.cmp-label { color: var(--ink-2); }
+.cmp-track { display: block; height: 14px; border-radius: 7px; background: var(--navy-100); overflow: hidden; }
+.cmp-bar { display: block; height: 100%; border-radius: 7px; }
+.cmp-you { background: var(--cyan); }
+.cmp-peer { background: var(--navy); }
+.cmp-val { min-width: 44px; text-align: right; font-weight: 600; color: var(--navy); }
+.pie-row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 18px; margin-top: 4px; }
+.pie { flex: none; width: 120px; height: 120px; }
+.pie .slice { stroke: #fff; stroke-width: 2; }
+.pie-new { fill: var(--cyan); }
+.pie-ret { fill: var(--navy); }
+.sw-new { background: var(--cyan); }
+.sw-ret { background: var(--navy); }
+.legend-col { flex-direction: column; align-items: flex-start; margin: 0; }
+.regulars { display: grid; gap: 10px; margin: 0; padding: 2px 14px 14px; list-style: none; }
+.regulars-row { display: flex; flex-direction: column; gap: 2px; padding-top: 10px; border-top: 1px solid var(--navy-100); overflow-wrap: anywhere; }
+.regulars-row:first-child { padding-top: 0; border-top: 0; }
+.regulars-id { font-size: 15px; font-weight: 600; color: var(--navy); }
+.regulars-meta { font-size: 14px; line-height: 1.4; color: var(--ink-2); }
 
 .samjhiye { margin-top: 12px; border: 1px solid var(--navy-100); border-radius: 14px; background: var(--navy-50); overflow: hidden; }
 .samjhiye-btn {

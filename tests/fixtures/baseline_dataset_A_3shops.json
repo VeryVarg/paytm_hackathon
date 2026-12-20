@@ -244,6 +244,48 @@
      "impact_label": "At risk: about \u20b92,400 a month",
      "insight_id": "A-0040-T9",
      "key_numbers": {
+      "lapsed_payers": [
+       {
+        "days_silent": 29,
+        "monthly_inr": 980,
+        "payer_id": "7019261661310397212"
+       },
+       {
+        "days_silent": 41,
+        "monthly_inr": 414,
+        "payer_id": "3785272764946704372"
+       },
+       {
+        "days_silent": 53,
+        "monthly_inr": 200,
+        "payer_id": "2885372106402483186"
+       },
+       {
+        "days_silent": 62,
+        "monthly_inr": 197,
+        "payer_id": "6015724993164336782"
+       },
+       {
+        "days_silent": 60,
+        "monthly_inr": 169,
+        "payer_id": "6176649585964554258"
+       },
+       {
+        "days_silent": 47,
+        "monthly_inr": 142,
+        "payer_id": "8349813226479116321"
+       },
+       {
+        "days_silent": 60,
+        "monthly_inr": 142,
+        "payer_id": "2903075259089627880"
+       },
+       {
+        "days_silent": 57,
+        "monthly_inr": 120,
+        "payer_id": "8867993249960031055"
+       }
+      ],
       "min_visits": 3.0,
       "monthly": 2400.0,
       "n": 8.0,
@@ -487,6 +529,58 @@
      "impact_label": "At risk: about \u20b942,300 a month",
      "insight_id": "A-0301-T9",
      "key_numbers": {
+      "lapsed_payers": [
+       {
+        "days_silent": 33,
+        "monthly_inr": 3536,
+        "payer_id": "2745436427258648276"
+       },
+       {
+        "days_silent": 34,
+        "monthly_inr": 3492,
+        "payer_id": "6782451973273131627"
+       },
+       {
+        "days_silent": 34,
+        "monthly_inr": 3262,
+        "payer_id": "3773438243077183900"
+       },
+       {
+        "days_silent": 34,
+        "monthly_inr": 3211,
+        "payer_id": "8642124732219139550"
+       },
+       {
+        "days_silent": 34,
+        "monthly_inr": 3142,
+        "payer_id": "1399764584238272545"
+       },
+       {
+        "days_silent": 33,
+        "monthly_inr": 2544,
+        "payer_id": "1082094554868402043"
+       },
+       {
+        "days_silent": 36,
+        "monthly_inr": 2395,
+        "payer_id": "8249462949467793515"
+       },
+       {
+        "days_silent": 34,
+        "monthly_inr": 2198,
+        "payer_id": "1278425433809563592"
+       },
+       {
+        "days_silent": 33,
+        "monthly_inr": 2053,
+        "payer_id": "2941767303865474253"
+       },
+       {
+        "days_silent": 35,
+        "monthly_inr": 1955,
+        "payer_id": "9081133889331752370"
+       }
+      ],
       "min_visits": 3.0,
       "monthly": 42300.0,
       "n": 26.0,
