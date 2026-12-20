@@ -1,0 +1,6 @@
+duckdb==2.0.1
+numpy==2.5.5
+pandas==3.1.2
+psycopg[binary]==3.3.10
+openai==3.74.1
+python-dotenv==1.2.4

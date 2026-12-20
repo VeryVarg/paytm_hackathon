@@ -12,3 +12,12 @@ __pycache__/
 node_modules/
 .env
 .env.*
+!.env.example
+
+# Worker's local state: payments copy, LLM text cache, run log, pinned date
+data/cache/
+
+# Test and tool caches
+.pytest_cache/
+.ruff_cache/
+.coverage

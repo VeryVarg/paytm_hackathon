@@ -1,0 +1,12 @@
+#!/bin/sh
+# Blocks a commit when a guardrail fails. Rules and rationale: docs/ENGINEERING_GUARDRAILS.md
+# Enabled with: git config core.hooksPath .githooks
+set -e
+cd "$(git rev-parse --show-toplevel)"
+PY=./.venv/bin/python
+if [ ! -x "$PY" ]; then
+  echo "pre-commit: ./.venv missing. Run: python3 -m venv .venv && ./.venv/bin/pip install -r requirements-dev.txt" >&2
+  exit 1
+fi
+$PY -m pytest tests/guardrails -q || { echo "pre-commit: a guardrail failed (see docs/ENGINEERING_GUARDRAILS.md)" >&2; exit 1; }
+$PY -m ruff check || { echo "pre-commit: ruff found problems" >&2; exit 1; }

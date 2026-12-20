@@ -1,0 +1,36 @@
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = [".", "pipeline"]
+addopts = "-q"
+markers = [
+    "guardrail: repo-wide rules that must never fail",
+    "integration: needs a live Supabase or OpenAI (skipped unless .env is filled)",
+]
+
+[tool.ruff]
+line-length = 110
+target-version = "py311"
+# Only new code is linted. The existing prototype files keep their own style.
+include = [
+    "worker/**/*.py",
+    "pipeline/llm_text.py",
+    "pipeline/peer_reference.py",
+    "pipeline/capture_baseline.py",
+    "db/load_payments.py",
+    "db/cleanup.py",
+    "tests/**/*.py",
+]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "T20", "S102", "S307", "S602"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["T20", "E501"]
+
+[tool.coverage.run]
+source = ["worker", "pipeline.llm_text"]
+branch = true
+
+[tool.coverage.report]
+fail_under = 80
+show_missing = true
