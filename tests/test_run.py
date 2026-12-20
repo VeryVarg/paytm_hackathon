@@ -222,3 +222,111 @@ def test_a_day_change_republishes_every_shop(world: dict[str, Any]) -> None:
     second = cycle(world, last=first.fingerprint)
 
     assert second.record["shops"] == sorted(SHOPS)
+
+
+def test_check_parity_reports_differences_for_data_that_is_not_the_baseline(world: dict[str, Any]) -> None:
+    found = run.check_parity(world["settings"])
+
+    assert found
+    assert all(isinstance(line, str) for line in found)
+
+
+def test_once_returns_zero_after_a_good_cycle(world: dict[str, Any]) -> None:
+    assert run._once(world["settings"], world["paths"], run.Options()) == 0
+    assert scalar(world["dsn"], "select count(*) from store_kpis") == 3
+
+
+def test_once_returns_one_and_hides_the_password_when_the_database_fails(
+    world: dict[str, Any], monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    secret_url = "postgresql://postgres:changeme-pw@db.example:5432/postgres"
+    settings = load_settings({"DATABASE_URL": secret_url, "KIRANA_LLM": "off"}, require_database=True)
+
+    def refuse(_: Any) -> Any:
+        raise psycopg.OperationalError(f"could not connect to {secret_url}")
+
+    monkeypatch.setattr(run, "_connect", refuse)
+
+    assert run._once(settings, world["paths"], run.Options()) == 1
+    assert "changeme-pw" not in caplog.text
+
+
+def test_watch_stops_quietly_on_ctrl_c(world: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
+    def interrupted(*args: Any, **kwargs: Any) -> None:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(run, "watch", interrupted)
+
+    assert run._watch(world["settings"], world["paths"], run.Options(), interval=1) == 0
+
+
+def test_a_mode_is_required() -> None:
+    with pytest.raises(SystemExit):
+        run._parse([])
+
+
+def test_modes_are_mutually_exclusive() -> None:
+    with pytest.raises(SystemExit):
+        run._parse(["--once", "--watch"])
+
+
+def test_the_flags_are_read() -> None:
+    args = run._parse(["--once", "--dry-run", "--advance-day", "--interval", "3"])
+
+    assert (args.once, args.dry_run, args.advance_day, args.interval) == (True, True, True, 3.0)
+
+
+def test_main_refuses_a_url_for_another_project(monkeypatch: pytest.MonkeyPatch,
+                                                caplog: pytest.LogCaptureFixture) -> None:
+    other = "postgresql://postgres.otherproject:changeme-pw@aws-0-ap-south-1.pooler.supabase.com:5432/postgres"
+    monkeypatch.setattr("dotenv.load_dotenv", lambda *a, **k: None)
+    monkeypatch.setenv("DATABASE_URL", other)
+    monkeypatch.setenv("SUPABASE_PROJECT_REF", "dabtuegtunxzbuwxmuyf")
+    monkeypatch.setattr(run, "_connect", lambda _: pytest.fail("connected before the project check"))
+
+    assert run.main(["--once"]) == 1
+    assert "changeme-pw" not in caplog.text
+
+
+def test_main_refuses_without_a_database_url(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("dotenv.load_dotenv", lambda *a, **k: None)
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+
+    assert run.main(["--once"]) == 1
+
+
+@pytest.mark.parametrize(("found", "code"), [([], 0), (["A-0040: kpis differs"], 1)])
+def test_main_check_parity_exit_code_follows_the_result(
+    monkeypatch: pytest.MonkeyPatch, world: dict[str, Any], found: list[str], code: int
+) -> None:
+    monkeypatch.setattr("dotenv.load_dotenv", lambda *a, **k: None)
+    monkeypatch.setenv("DATABASE_URL", world["dsn"])
+    monkeypatch.setenv("KIRANA_LLM", "off")
+    monkeypatch.setattr(run, "check_parity", lambda settings: found)
+
+    assert run.main(["--check-parity"]) == code
+
+
+def test_main_once_runs_a_cycle_with_the_default_paths(
+    monkeypatch: pytest.MonkeyPatch, world: dict[str, Any]
+) -> None:
+    monkeypatch.setattr("dotenv.load_dotenv", lambda *a, **k: None)
+    monkeypatch.setenv("DATABASE_URL", world["dsn"])
+    monkeypatch.setenv("KIRANA_LLM", "off")
+    monkeypatch.setattr(run.Paths, "default", classmethod(lambda cls: world["paths"]))
+
+    assert run.main(["--once", "--dry-run"]) == 0
+
+
+def test_main_watch_uses_the_poll_interval_from_the_settings(
+    monkeypatch: pytest.MonkeyPatch, world: dict[str, Any]
+) -> None:
+    seen: dict[str, Any] = {}
+    monkeypatch.setattr("dotenv.load_dotenv", lambda *a, **k: None)
+    monkeypatch.setenv("DATABASE_URL", world["dsn"])
+    monkeypatch.setenv("KIRANA_LLM", "off")
+    monkeypatch.setenv("WORKER_POLL_S", "4")
+    monkeypatch.setattr(run, "_watch", lambda settings, paths, options, interval: seen.update(i=interval) or 0)
+
+    assert run.main(["--watch"]) == 0
+    assert seen["i"] == 4
