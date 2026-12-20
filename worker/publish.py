@@ -149,61 +149,92 @@ def flatten_store(store: dict[str, Any], meta: dict[str, Any]) -> dict[str, list
     return {**_store_rows(store, meta), **_chart_rows(store), **_block_rows(store)}
 
 
-def _upsert_sql(spec: TableSpec) -> sql.Composed:
+def _upsert_statement(spec: TableSpec, row_count: int) -> sql.Composed:
+    """One INSERT for all `row_count` rows. A row that exists and does not differ is left alone (no write)."""
     table = sql.Identifier(spec.name)
     columns = sql.SQL(", ").join(sql.Identifier(c) for c in spec.columns)
-    marks = sql.SQL(", ").join(sql.Placeholder() for _ in spec.columns)
+    one_row = sql.SQL("({})").format(sql.SQL(", ").join(sql.Placeholder() for _ in spec.columns))
+    values = sql.SQL(", ").join(one_row for _ in range(row_count))
     keys = sql.SQL(", ").join(sql.Identifier(c) for c in spec.key)
     changing = [c for c in spec.columns if c not in spec.key]
     sets = sql.SQL(", ").join(sql.SQL("{c} = EXCLUDED.{c}").format(c=sql.Identifier(c)) for c in changing)
     old = sql.SQL(", ").join(sql.SQL("{t}.{c}").format(t=table, c=sql.Identifier(c)) for c in changing)
     new = sql.SQL(", ").join(sql.SQL("EXCLUDED.{c}").format(c=sql.Identifier(c)) for c in changing)
     return sql.SQL(
-        "INSERT INTO {t} ({cols}) VALUES ({marks}) ON CONFLICT ({keys}) DO UPDATE SET {sets} "
-        "WHERE ({old}) IS DISTINCT FROM ({new}) RETURNING (xmax = 0)"
-    ).format(t=table, cols=columns, marks=marks, keys=keys, sets=sets, old=old, new=new)
+        "INSERT INTO {t} ({cols}) VALUES {values} ON CONFLICT ({keys}) DO UPDATE SET {sets} "
+        "WHERE ({old}) IS DISTINCT FROM ({new}) RETURNING (xmax = 0) AS inserted"
+    ).format(t=table, cols=columns, values=values, keys=keys, sets=sets, old=old, new=new)
 
 
-def _upsert(cur: psycopg.Cursor, spec: TableSpec, rows: list[tuple]) -> TableCounts:
-    if not rows:
-        return TableCounts()
-    cur.executemany(_upsert_sql(spec), rows, returning=True)
-    inserted = updated = 0
-    while True:
-        result = cur.fetchone()          # None: the row matched and nothing differed, so nothing was written
-        if result is not None:
-            inserted, updated = inserted + bool(result[0]), updated + (not result[0])
-        if not cur.nextset():
-            break
-    return TableCounts(inserted=inserted, updated=updated, unchanged=len(rows) - inserted - updated)
+def _delete_statement(
+    spec: TableSpec, store_id: str, rows: list[tuple]
+) -> tuple[sql.Composed, list[Any]] | None:
+    """The DELETE that makes this shop's rows equal the payload; None when nothing may be deleted.
 
-
-def _prune(cur: psycopg.Cursor, spec: TableSpec, store_id: str, rows: list[tuple]) -> int:
-    """Make this shop's rows equal the payload. An empty list never wipes a table unless it is allowed to."""
+    An empty list never wipes a table unless that table is allowed to be emptied (cards can all go).
+    """
+    table = sql.Identifier(spec.name)
     if spec.prune_by is None:
         if spec.drop_when_absent and not rows:
-            query = sql.SQL("DELETE FROM {t} WHERE store_id = %s").format(t=sql.Identifier(spec.name))
-            return cur.execute(query, (store_id,)).rowcount
-        return 0
+            return sql.SQL("DELETE FROM {t} WHERE store_id = %s RETURNING 1").format(t=table), [store_id]
+        return None
     if not rows and not spec.prune_empty:
-        return 0
-    position = spec.columns.index(spec.prune_by)
-    keep = [row[position] for row in rows]
-    query = sql.SQL("DELETE FROM {t} WHERE store_id = %s AND {c} <> ALL(%s::{kind}[])").format(
-        t=sql.Identifier(spec.name), c=sql.Identifier(spec.prune_by), kind=sql.SQL(spec.prune_type))
-    return cur.execute(query, (store_id, keep)).rowcount
+        return None
+    keep = [row[spec.columns.index(spec.prune_by)] for row in rows]
+    query = sql.SQL("DELETE FROM {t} WHERE store_id = %s AND {c} <> ALL(%s::{kind}[]) RETURNING 1").format(
+        t=table, c=sql.Identifier(spec.prune_by), kind=sql.SQL(spec.prune_type))
+    return query, [store_id, keep]
 
 
-def _publish_store(
-    conn: psycopg.Connection, store: dict[str, Any], meta: dict[str, Any]
-) -> dict[str, TableCounts]:
+def _table_statement(
+    spec: TableSpec, store_id: str, rows: list[tuple]
+) -> tuple[sql.Composed, list[Any]] | None:
+    """Upsert this shop's rows of one table and delete the ones that are gone, as ONE statement.
+
+    The result row is (inserted, updated, deleted). None when there is nothing to do for this table.
+    """
+    parts: list[sql.Composable] = []
+    params: list[Any] = []
+    if rows:
+        parts.append(sql.SQL("up AS ({})").format(_upsert_statement(spec, len(rows))))
+        params.extend(value for row in rows for value in row)
+    removal = _delete_statement(spec, store_id, rows)
+    if removal is not None:
+        parts.append(sql.SQL("gone AS ({})").format(removal[0]))
+        params.extend(removal[1])
+    if not parts:
+        return None
+    inserted = "(SELECT count(*) FILTER (WHERE inserted) FROM up)" if rows else "0"
+    updated = "(SELECT count(*) FILTER (WHERE NOT inserted) FROM up)" if rows else "0"
+    deleted = "(SELECT count(*) FROM gone)" if removal is not None else "0"
+    query = sql.SQL("WITH {parts} SELECT {i}, {u}, {d}").format(
+        parts=sql.SQL(", ").join(parts), i=sql.SQL(inserted), u=sql.SQL(updated), d=sql.SQL(deleted))
+    return query, params
+
+
+def _queue_store(conn: psycopg.Connection, store: dict[str, Any], meta: dict[str, Any]) -> list[tuple]:
+    """Queue every table's statement for one shop. Inside a pipeline nothing is sent until it flushes."""
     rows = flatten_store(store, meta)
+    queued = []
+    for spec in TABLES:
+        statement = _table_statement(spec, store["store_id"], rows[spec.name])
+        cursor = None
+        if statement is not None:
+            cursor = conn.cursor()
+            cursor.execute(*statement)
+        queued.append((spec, cursor, len(rows[spec.name])))
+    return queued
+
+
+def _counts(queued: list[tuple]) -> dict[str, TableCounts]:
+    """Read what each table's statement reported. Only valid after the batch has been flushed."""
     counts: dict[str, TableCounts] = {}
-    with conn.cursor() as cur:
-        for spec in TABLES:
-            written = _upsert(cur, spec, rows[spec.name])
-            removed = _prune(cur, spec, store["store_id"], rows[spec.name])
-            counts[spec.name] = TableCounts(written.inserted, written.updated, written.unchanged, removed)
+    for spec, cursor, row_count in queued:
+        if cursor is None:
+            counts[spec.name] = TableCounts(unchanged=row_count)
+            continue
+        inserted, updated, deleted = (int(n) for n in cursor.fetchone())
+        counts[spec.name] = TableCounts(inserted, updated, row_count - inserted - updated, deleted)
     return counts
 
 
@@ -212,18 +243,29 @@ def _merge(into: dict[str, TableCounts], new: dict[str, TableCounts]) -> dict[st
 
 
 def publish(payload: dict[str, Any], conn: psycopg.Connection, dry_run: bool = False) -> PublishReport:
-    """Write the payload. Each shop is its own transaction; a failing shop is rolled back and raised."""
+    """Write the payload. Each shop is its own transaction, sent as one batch (a few round trips in all, not
+    one per statement). A failing shop is rolled back and raised; the shops before it stay committed."""
     meta, totals, done = payload["meta"], {}, []
     for store in payload["stores"]:
         sid = store["store_id"]
         try:
-            with conn.transaction(force_rollback=dry_run):
-                totals = _merge(totals, _publish_store(conn, store, meta))
+            with conn.pipeline(), conn.transaction(force_rollback=dry_run):
+                queued = _queue_store(conn, store, meta)
+            totals = _merge(totals, _counts(queued))
         except (psycopg.Error, KeyError, ValueError) as exc:
+            _rollback_quietly(conn)
             raise PublishError(f"store {sid}: {type(exc).__name__}: {exc}") from exc
         done.append(sid)
     ordered = {spec.name: totals.get(spec.name, TableCounts()) for spec in TABLES}
     return PublishReport(tables=ordered, stores=tuple(done), dry_run=dry_run)
+
+
+def _rollback_quietly(conn: psycopg.Connection) -> None:
+    """After a failed batch the connection may be in an aborted transaction; clear it so it can be reused."""
+    try:
+        conn.rollback()
+    except psycopg.Error:
+        LOG.debug("rollback after a failed publish was not needed")
 
 
 def _load_env() -> None:

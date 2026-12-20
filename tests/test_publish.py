@@ -2,10 +2,15 @@
 from __future__ import annotations
 
 import copy
+import queue
+import socket
+import threading
+import time
 from pathlib import Path
 from typing import Any
 
 import psycopg
+import psycopg.conninfo
 import pytest
 
 from tests.guardrails.repo_files import ROOT
@@ -258,3 +263,86 @@ def test_trailing_hours_that_the_payload_no_longer_has_are_removed(pg_db: str, b
     publish_to(pg_db, shorter)
 
     assert only_store_rows(pg_db, "store_hourly", sid) == 20
+
+
+class SlowLink:
+    """A TCP proxy in front of Postgres that delays every chunk by `one_way` seconds, like a distant server."""
+
+    def __init__(self, host: str, port: int, one_way: float) -> None:
+        self._target, self._delay = (host, port), one_way
+        self._server = socket.socket()
+        self._server.bind(("127.0.0.1", 0))
+        self._server.listen(4)
+        self.port = self._server.getsockname()[1]
+        threading.Thread(target=self._accept, daemon=True).start()
+
+    def _accept(self) -> None:
+        while True:
+            try:
+                client, _ = self._server.accept()
+            except OSError:
+                return
+            upstream = socket.create_connection(self._target)
+            for source, sink in ((client, upstream), (upstream, client)):
+                chunks: queue.Queue = queue.Queue()
+                threading.Thread(target=self._read, args=(source, chunks), daemon=True).start()
+                threading.Thread(target=self._deliver, args=(sink, chunks), daemon=True).start()
+
+    @staticmethod
+    def _read(source: socket.socket, chunks: queue.Queue) -> None:
+        try:
+            while data := source.recv(65536):
+                chunks.put((time.monotonic(), data))
+        except OSError:
+            pass
+        chunks.put((time.monotonic(), None))
+
+    def _deliver(self, sink: socket.socket, chunks: queue.Queue) -> None:
+        while True:
+            arrived, data = chunks.get()
+            time.sleep(max(0.0, arrived + self._delay - time.monotonic()))
+            if data is None:
+                sink.close()
+                return
+            try:
+                sink.sendall(data)
+            except OSError:
+                return
+
+    def close(self) -> None:
+        self._server.close()
+
+
+def test_publishing_three_shops_over_a_slow_link_takes_a_handful_of_round_trips(
+    pg_db: str, baseline: dict[str, Any]
+) -> None:
+    one_way = 0.05   # a 100 ms round trip; the old writer needed about 16 of them per shop, so about 5 s
+    info = psycopg.conninfo.conninfo_to_dict(pg_db)
+    link = SlowLink(info["host"], int(info["port"]), one_way)
+    try:
+        via_link = psycopg.conninfo.make_conninfo(pg_db, host="127.0.0.1", port=link.port)
+        with psycopg.connect(via_link) as conn:
+            conn.execute("select 1")
+            started = time.monotonic()
+
+            report = publish.publish(baseline, conn)
+            elapsed = time.monotonic() - started
+    finally:
+        link.close()
+
+    assert report.totals()["inserted"] > 0
+    assert elapsed < 2.0, f"{elapsed:.1f}s for 3 shops at 100 ms per round trip"
+
+
+def test_a_failing_shop_leaves_the_connection_usable_for_the_next_publish(
+    pg_db: str, baseline: dict[str, Any]
+) -> None:
+    broken = copy.deepcopy(baseline)
+    broken["stores"][1]["size_band"] = "gigantic"  # violates the table's check constraint
+    with psycopg.connect(pg_db) as conn:
+        with pytest.raises(publish.PublishError):
+            publish.publish(broken, conn)
+
+        report = publish.publish(baseline, conn)   # the same connection works again
+
+    assert report.totals()["inserted"] > 0
