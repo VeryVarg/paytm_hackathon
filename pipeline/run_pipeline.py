@@ -20,7 +20,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import cards as cards_mod  # noqa: E402
 import triggers  # noqa: E402
-from features import AS_OF, DATA_THROUGH, load_features  # noqa: E402
+from features import DATA_THROUGH, load_features  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 RAW, OUT, APP_DATA = ROOT / "data" / "raw", ROOT / "data" / "out", ROOT / "app" / "data"
@@ -106,11 +106,13 @@ def store_json(ctx, sid: str, cs: list[dict]) -> dict:
         insights=cs)
 
 
-def run(ds: str, write: bool = True, rewrite=None) -> dict:
-    """`rewrite` is the optional LLM text hook (see cards.build_cards); None keeps the template text."""
+def run(ds: str, write: bool = True, rewrite=None, *, raw_dir: Path | None = None,
+        data_through=DATA_THROUGH, peer_ref: dict | None = None) -> dict:
+    """`rewrite` is the optional LLM text hook (see cards.build_cards); None keeps the template text.
+    `raw_dir`, `data_through` and `peer_ref` let the live worker run on its own copy of the payments."""
     t0 = time.time()
-    feats = load_features(RAW / ds)
-    ctx, fired = triggers.evaluate(feats)
+    feats = load_features(raw_dir or RAW / ds, data_through)
+    ctx, fired = triggers.evaluate(feats, peer_ref)
     cards, log = cards_mod.build_cards(fired, rewrite=rewrite)
     for sid in ctx.ids:
         cards.setdefault(str(sid), [])
@@ -118,8 +120,8 @@ def run(ds: str, write: bool = True, rewrite=None) -> dict:
     ids = pick_stores(ctx, cards, featured, export_all=ds in EXPORT_ALL)
     payload = dict(
         schema_version=1,
-        meta=dict(dataset_id=ds, dataset_name=NAMES[ds], as_of=AS_OF.isoformat(),
-                  data_through=DATA_THROUGH.isoformat(), currency="INR", synthetic=True,
+        meta=dict(dataset_id=ds, dataset_name=NAMES[ds], as_of=feats.as_of.isoformat(),
+                  data_through=feats.data_through.isoformat(), currency="INR", synthetic=True,
                   generated_at=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
                   store_count=int(len(ctx.ids)),
                   featured=[dict(store_id=s, label=lab) for s, lab in featured]),

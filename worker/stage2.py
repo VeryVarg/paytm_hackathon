@@ -14,6 +14,7 @@ import json
 import logging
 import os
 import sys
+from datetime import date
 from pathlib import Path
 from typing import Any
 
@@ -34,9 +35,18 @@ import run_pipeline  # noqa: E402
 from pipeline import llm_text  # noqa: E402
 
 
-def build_payload(rewriter: llm_text.CardRewriter) -> tuple[dict[str, Any], llm_text.LlmReport]:
-    """The dataset payload cut down to the live shops, with card text passed through `rewriter`."""
-    result = run_pipeline.run("A", write=False, rewrite=rewriter)
+def build_payload(
+    rewriter: llm_text.CardRewriter, *, raw_dir: Path | None = None, data_through: date | None = None,
+    peer_ref: dict[str, Any] | None = None,
+) -> tuple[dict[str, Any], llm_text.LlmReport]:
+    """The dataset payload cut down to the live shops, with card text passed through `rewriter`.
+
+    By default it reads data/raw/A. The live worker passes its own copy of the payments (`raw_dir`),
+    the pinned `data_through` and the frozen peer numbers.
+    """
+    options = {"raw_dir": raw_dir, "data_through": data_through, "peer_ref": peer_ref}
+    result = run_pipeline.run("A", write=False, rewrite=rewriter,
+                              **{key: value for key, value in options.items() if value is not None})
     payload = capture_baseline.baseline_payload(result["payload"], sorted(scope.LIVE_STORES))
     return payload, rewriter.report()
 

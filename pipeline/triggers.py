@@ -11,7 +11,8 @@ from types import SimpleNamespace
 import numpy as np
 import pandas as pd
 
-from features import AS_OF, Features
+import peer_reference
+from features import Features
 
 WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
 FAMILY = {"T1": "revenue", "T2": "revenue", "T3": "revenue", "T4": "revenue", "T5": "timing",
@@ -105,7 +106,7 @@ def tier_label(p: float, level: str, city: str) -> str:
     return label if len(label) <= 24 else band(p)
 
 
-def prepare(f: Features) -> SimpleNamespace:
+def prepare(f: Features, peer_ref: dict | None = None) -> SimpleNamespace:
     m = f.merchants.set_index("merchant_id").sort_index()
     ids = m.index.to_numpy()
     d = f.daily.assign(d=pd.to_datetime(f.daily["d"]))
@@ -146,6 +147,8 @@ def prepare(f: Features) -> SimpleNamespace:
     st["peer_repeat_med"] = st["repeat28"].groupby(key).transform("median")
     st["peer_repeat_p25"] = st["repeat28"].groupby(key).transform(lambda s: s.quantile(0.25))
     st["peer_top10_med"] = st["top10"].groupby(key).transform("median")
+    if peer_ref is not None:  # live mode: too few shops to rank, so use the numbers frozen from the full run
+        ctx.peers, st = peer_reference.apply(ctx.peers, st, peer_ref)
     ctx.st, ctx.cust = st, c
     return ctx
 
@@ -339,7 +342,7 @@ def t12_t13_t14_t15(ctx, out: list) -> None:
 def t19_t20_t21(ctx, out: list) -> None:
     st, p = ctx.st, ctx.peers
     fest = ctx.f.festival.set_index("merchant_id").reindex(ctx.ids)
-    days_to = (FESTIVAL["start"] - pd.Timestamp(AS_OF)).days
+    days_to = (FESTIVAL["start"] - pd.Timestamp(ctx.f.as_of)).days
     for i, sid in enumerate(ctx.ids):
         if ctx.WN[i, 0] < TH["min_weekly_txn"]:
             continue
@@ -383,8 +386,10 @@ def outlook(ctx) -> pd.DataFrame:
     return pd.DataFrame({"low": mid * (1 - 1.5 * sig), "mid": mid, "high": mid * (1 + 1.5 * sig)}, index=ctx.ids)
 
 
-def evaluate(f: Features) -> tuple[SimpleNamespace, list[Fired]]:
-    ctx = prepare(f)
+def evaluate(f: Features, peer_ref: dict | None = None) -> tuple[SimpleNamespace, list[Fired]]:
+    """Run every trigger. `peer_ref` (pipeline/peer_reference.json) replaces the peer-side numbers for the
+    shops it lists; None keeps the numbers computed from the shops in `f` (eval and datasets B, C)."""
+    ctx = prepare(f, peer_ref)
     out: list[Fired] = []
     t1_t2_t3_t4(ctx, out)
     t5(ctx, out)

@@ -162,6 +162,10 @@ class CardRewriter:
     def report(self) -> LlmReport:
         return self._report
 
+    def close(self) -> None:
+        """Release the text cache file. The worker builds one rewriter per cycle and closes it after."""
+        self._cache.close()
+
     def __call__(self, card: dict[str, Any]) -> dict[str, Any]:
         if not self._eligible(card):
             return card

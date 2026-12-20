@@ -387,3 +387,19 @@ def test_the_prompt_tells_the_model_to_keep_the_template_advice() -> None:
 
     system = llm.requests[0][0]["content"]
     assert "same recommended action" in system and "starting with a verb" in system
+
+
+def test_closing_the_rewriter_closes_its_cache() -> None:
+    class SpyCache:
+        closed = False
+
+        def close(self) -> None:
+            self.closed = True
+
+    cache = SpyCache()
+    options = llm_text.LlmOptions(enabled=False, model="m", max_calls=1)
+    rewriter = llm_text.CardRewriter(options, cache, lambda messages: "")  # type: ignore[arg-type]
+
+    rewriter.close()
+
+    assert cache.closed

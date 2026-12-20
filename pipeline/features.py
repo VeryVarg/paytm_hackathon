@@ -7,7 +7,7 @@ the bank-side failure insight (T15).
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 
 import duckdb
@@ -16,7 +16,6 @@ import pandas as pd
 DATA_THROUGH = date(2026, 12, 20)  # last full day of data (Sunday)
 AS_OF = date(2026, 12, 21)         # the demo "today"
 HISTORY_START = date(2025, 11, 15)
-T = f"DATE '{DATA_THROUGH.isoformat()}'"
 WINDOW_DAYS = 91                    # daily grid kept for baselines, charts and the 90-day best-day test
 
 
@@ -34,20 +33,25 @@ class Features:
     micro: pd.DataFrame       # weekly share of payments under Rs 20 (k = 0..3)
     bank: pd.DataFrame        # per store x payer bank: recent vs base failures
     class_daily: pd.DataFrame  # last 42 days: sales split regular vs walk-in
+    data_through: date = DATA_THROUGH  # last day counted; every window ends here
+    as_of: date = AS_OF                # the owner's "today": the day after data_through
 
 
-def _wk(col: str = "d") -> str:
-    return f"cast(date_diff('day', {col}, {T}) // 7 as integer)"
+def _wk(t: str, col: str = "d") -> str:
+    return f"cast(date_diff('day', {col}, {t}) // 7 as integer)"
 
 
-def load_features(raw_dir: Path) -> Features:
+def load_features(raw_dir: Path, data_through: date = DATA_THROUGH) -> Features:
+    """Features from `raw_dir` (merchants.parquet, transactions.parquet), counting payments up to `data_through`."""
+    T = f"DATE '{data_through.isoformat()}'"  # noqa: N806 - kept short: it is spliced into every query below
     con = duckdb.connect()
     raw = raw_dir.as_posix()
     con.execute(f"create table merchants as select * from read_parquet('{raw}/merchants.parquet')")
     con.execute(f"""create table tx_all as
         select merchant_id, ts, cast(ts as date) d, hour(ts) hr, amount_inr, payer_id,
                payer_bank, status, failure_reason
-        from read_parquet('{raw}/transactions.parquet')""")
+        from read_parquet('{raw}/transactions.parquet')
+        where cast(ts as date) <= {T}""")  # payments after data_through are held back, never counted
     con.execute("create view tx as select * from tx_all where status = 'SUCCESS'")
 
     con.execute(f"""create table daily as
@@ -67,10 +71,10 @@ def load_features(raw_dir: Path) -> Features:
                             order by merchant_id, d""").df()
 
     weekly = con.execute(f"""
-        select merchant_id, {_wk()} k, sum(amount_inr) sales, count(*) n, count(distinct payer_id) uniq
+        select merchant_id, {_wk(T)} k, sum(amount_inr) sales, count(*) n, count(distinct payer_id) uniq
         from tx where d > {T} - 63 group by 1, 2""").df()
     hourly = con.execute(f"""
-        select merchant_id, hr, {_wk()} wk, sum(amount_inr) rev
+        select merchant_id, hr, {_wk(T)} wk, sum(amount_inr) rev
         from tx where d > {T} - 28 group by 1, 2, 3""").df()
 
     con.execute(f"""create table payer as
@@ -104,9 +108,9 @@ def load_features(raw_dir: Path) -> Features:
         from payer where {lapsed}
         qualify r <= 10""").df()
     newcust = con.execute(f"""
-        with u as (select merchant_id, {_wk()} wk, count(distinct payer_id) uniq
+        with u as (select merchant_id, {_wk(T)} wk, count(distinct payer_id) uniq
                    from tx where d > {T} - 35 group by 1, 2),
-        n as (select merchant_id, {_wk('first_d')} wk, count(*) new
+        n as (select merchant_id, {_wk(T, 'first_d')} wk, count(*) new
               from payer where first_d > {T} - 35 group by 1, 2)
         select u.merchant_id, u.wk, u.uniq, coalesce(n.new, 0) new
         from u left join n using (merchant_id, wk)""").df()
@@ -123,7 +127,7 @@ def load_features(raw_dir: Path) -> Features:
         from tx t join med using (merchant_id)
         where t.d between DATE '2026-12-01' and DATE '2026-12-07' group by 1""").df()
     micro = con.execute(f"""
-        select merchant_id, {_wk()} k, count(*) n,
+        select merchant_id, {_wk(T)} k, count(*) n,
                sum(case when amount_inr < 20 then 1 else 0 end) n_micro
         from tx where d > {T} - 28 group by 1, 2""").df()
     bank = con.execute(f"""
@@ -143,4 +147,5 @@ def load_features(raw_dir: Path) -> Features:
     merchants = con.execute("select * from merchants").df()
     con.close()
     return Features(merchants, daily, weekly, hourly, cust, lapsed_top, newcust,
-                    festival, stockup, micro, bank, class_daily)
+                    festival, stockup, micro, bank, class_daily, data_through,
+                    data_through + timedelta(days=1))
