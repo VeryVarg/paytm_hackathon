@@ -1,0 +1,70 @@
+{
+  "shops": {
+    "A-0040": {
+      "peers": {
+        "city": "Chennai",
+        "peer_key": "Chennai|medium",
+        "peer_level": "city",
+        "peer_ok": true,
+        "peer_size": 40
+      },
+      "st": {
+        "pct_now": 23,
+        "pct_prev": 21,
+        "peer_growth": -0.000580845934336438,
+        "peer_growth_sig": 0.09786064265237529,
+        "peer_repeat_med": 0.22192192192192192,
+        "peer_repeat_p25": 0.19325006825006824,
+        "peer_ticket": 118.4404391966358,
+        "peer_ticket_sig": 0.18223693243323424,
+        "peer_top10_med": 0.1987175383327227
+      }
+    },
+    "A-0056": {
+      "peers": {
+        "city": "Chennai",
+        "peer_key": "Chennai|medium",
+        "peer_level": "city",
+        "peer_ok": true,
+        "peer_size": 40
+      },
+      "st": {
+        "pct_now": 0,
+        "pct_prev": 0,
+        "peer_growth": -0.000580845934336438,
+        "peer_growth_sig": 0.09786064265237529,
+        "peer_repeat_med": 0.22192192192192192,
+        "peer_repeat_p25": 0.19325006825006824,
+        "peer_ticket": 118.4404391966358,
+        "peer_ticket_sig": 0.18223693243323424,
+        "peer_top10_med": 0.1987175383327227
+      }
+    },
+    "A-0301": {
+      "peers": {
+        "city": "Bengaluru",
+        "peer_key": "large",
+        "peer_level": "all",
+        "peer_ok": true,
+        "peer_size": 39
+      },
+      "st": {
+        "pct_now": 89,
+        "pct_prev": 87,
+        "peer_growth": 0.012082887158857414,
+        "peer_growth_sig": 0.07409131008403891,
+        "peer_repeat_med": 0.21382289416846653,
+        "peer_repeat_p25": 0.19727373715421692,
+        "peer_ticket": 154.39514348785872,
+        "peer_ticket_sig": 0.2137419667920554,
+        "peer_top10_med": 0.14198743126472899
+      }
+    }
+  },
+  "source": {
+    "data_through": "2026-12-20",
+    "dataset": "A",
+    "stores_in_run": 400
+  },
+  "version": 1
+}

@@ -271,6 +271,7 @@ class SlotFormatter(string.Formatter):
     def __init__(self) -> None:
         self.tokens: set[str] = set()
         self.used: dict[str, float] = {}
+        self.facts: dict[str, str] = {}   # slot name -> the text shown for it (for the LLM prompt)
         self._name = ""
 
     def get_field(self, field_name, args, kwargs):
@@ -280,6 +281,7 @@ class SlotFormatter(string.Formatter):
     def format_field(self, value, spec):
         if isinstance(value, str):
             self.tokens |= {_norm(t) for t in NUM.findall(value)}
+            self.facts[self._name] = value
             return value
         v = float(value)
         if spec == "inr":
@@ -296,6 +298,7 @@ class SlotFormatter(string.Formatter):
             raise ValueError(f"numeric slot {self._name!r} needs a format spec, got {spec!r}")
         self.used[self._name] = float(shown)
         self.tokens.add(tok)
+        self.facts[self._name] = text
         return text
 
 
@@ -342,6 +345,8 @@ def render(f: Fired) -> dict:
             card["impact_inr_month"] = int(round(f.impact_inr))
     card["key_numbers"] = dict(fmt.used)
     card["_tokens"] = sorted(fmt.tokens)
+    card["_facts"] = dict(fmt.facts)
+    card["_brief"] = tpl.brief
     return card
 
 
@@ -375,13 +380,30 @@ def score(f: Fired) -> float:
     return f.stake_inr * f.strength * ACTIONABILITY[f.trigger_id]
 
 
-def build_cards(fired: list[Fired]) -> tuple[dict[str, list[dict]], dict]:
-    """Top 3 per store, at most one per family, best first. Failing cards are dropped and logged."""
+HIDDEN_FIELDS = ("_tokens", "_facts", "_brief")   # working fields, never exported
+
+
+def _apply_rewrite(card: dict, rewrite, sid: str, log: dict) -> dict:
+    """Let `rewrite` replace the text of an already-checked card. Unsafe output is ignored: the template stays."""
+    candidate = rewrite(card)
+    bad = check_card(candidate)
+    if bad:
+        log["rewrite_rejected"].append((sid, card["trigger_id"], bad))
+        return card
+    return candidate
+
+
+def build_cards(fired: list[Fired], rewrite=None) -> tuple[dict[str, list[dict]], dict]:
+    """Top 3 per store, at most one per family, best first. Failing cards are dropped and logged.
+
+    `rewrite(card) -> card` is an optional hook (the LLM text layer). It sees each card after the
+    guardrails passed and may only change its text; its result goes through `check_card` again.
+    """
     by_store: dict[str, list[Fired]] = defaultdict(list)
     for f in fired:
         by_store[f.store_id].append(f)
     cards: dict[str, list[dict]] = {}
-    log = dict(dropped=[], shown=Counter(), candidates=Counter())
+    log = dict(dropped=[], shown=Counter(), candidates=Counter(), rewrite_rejected=[])
     for sid, cands in by_store.items():
         picked, families = [], set()
         cands = [f for f in cands if f.trigger_id in SHOWN_TRIGGERS]
@@ -395,8 +417,9 @@ def build_cards(fired: list[Fired]) -> tuple[dict[str, list[dict]], dict]:
                 log["dropped"].append((sid, f.trigger_id, bad))
                 continue
             families.add(FAMILY[f.trigger_id])
-            card.pop("_tokens")
-            picked.append(card)
+            if rewrite is not None:
+                card = _apply_rewrite(card, rewrite, sid, log)
+            picked.append({k: v for k, v in card.items() if k not in HIDDEN_FIELDS})
             log["shown"][f.trigger_id] += 1
             if len(picked) == MAX_CARDS:
                 break

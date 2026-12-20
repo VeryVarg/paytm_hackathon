@@ -106,11 +106,12 @@ def store_json(ctx, sid: str, cs: list[dict]) -> dict:
         insights=cs)
 
 
-def run(ds: str, write: bool = True) -> dict:
+def run(ds: str, write: bool = True, rewrite=None) -> dict:
+    """`rewrite` is the optional LLM text hook (see cards.build_cards); None keeps the template text."""
     t0 = time.time()
     feats = load_features(RAW / ds)
     ctx, fired = triggers.evaluate(feats)
-    cards, log = cards_mod.build_cards(fired)
+    cards, log = cards_mod.build_cards(fired, rewrite=rewrite)
     for sid in ctx.ids:
         cards.setdefault(str(sid), [])
     featured = pick_featured(ds, cards, fired)
