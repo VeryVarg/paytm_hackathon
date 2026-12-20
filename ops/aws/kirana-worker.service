@@ -1,0 +1,27 @@
+[Unit]
+Description=Kirana live worker (recompute the live shops and publish their cards)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=kirana
+WorkingDirectory=/opt/kirana/app
+# Fetch the secrets from Parameter Store into a RAM-only file just before every start. The "+" runs this one
+# step as root; the worker itself runs as the unprivileged user "kirana".
+ExecStartPre=+/opt/kirana/app/ops/aws/fetch-env.sh
+EnvironmentFile=/run/kirana/worker.env
+ExecStart=/opt/kirana/app/.venv/bin/python -m worker.run --watch
+# Come back by itself after a crash. A cycle that fails is already retried inside the worker.
+Restart=always
+RestartSec=10
+RuntimeDirectory=kirana
+RuntimeDirectoryMode=0700
+# Small hardening: the worker only needs to write under its own folder.
+NoNewPrivileges=true
+ProtectSystem=full
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/opt/kirana/app/data
+
+[Install]
+WantedBy=multi-user.target

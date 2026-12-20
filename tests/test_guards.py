@@ -13,6 +13,23 @@ def test_pooler_url_for_the_right_project_is_accepted() -> None:
     guards.require_project(url, REF)
 
 
+def test_pooler_url_for_the_least_privilege_worker_login_is_accepted() -> None:
+    url = f"postgresql://kirana_worker.{REF}:changeme@aws-0-ap-south-1.pooler.supabase.com:5432/postgres"
+    guards.require_project(url, REF)
+
+
+def test_pooler_url_for_an_unknown_login_is_refused() -> None:
+    url = f"postgresql://intruder.{REF}:changeme@aws-0-ap-south-1.pooler.supabase.com:5432/postgres"
+    with pytest.raises(guards.WrongProjectError):
+        guards.require_project(url, REF)
+
+
+def test_worker_login_for_another_project_is_refused() -> None:
+    url = "postgresql://kirana_worker.someotherproject:changeme@aws-0-ap-south-1.pooler.supabase.com:5432/postgres"
+    with pytest.raises(guards.WrongProjectError):
+        guards.require_project(url, REF)
+
+
 def test_direct_url_for_the_right_project_is_accepted() -> None:
     guards.require_project(f"postgresql://postgres:changeme@db.{REF}.supabase.co:5432/postgres", REF)
 
