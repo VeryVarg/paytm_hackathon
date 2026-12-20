@@ -12,6 +12,7 @@ BINARY_SUFFIXES = frozenset({
 })
 NEW_CODE_GLOBS = (
     "worker/*.py", "pipeline/llm_text.py", "pipeline/peer_reference.py", "pipeline/capture_baseline.py",
+    "pipeline/export_fallback.py",
     "db/load_payments.py", "db/cleanup.py",
 )
 

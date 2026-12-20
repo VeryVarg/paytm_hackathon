@@ -11,8 +11,8 @@ pytestmark = pytest.mark.guardrail
 
 DROPPING = re.compile(r"\b(drop\s+(table|schema|database)|truncate)\b", re.I)
 DELETING = re.compile(r"\bdelete\s+from\b", re.I)
-MAY_DROP = frozenset({"db/cleanup.py", "db/load_supabase.py"})
-MAY_DELETE = frozenset({"worker/publish.py", "db/cleanup.py", "db/load_supabase.py", "db/load_payments.py"})
+MAY_DROP = frozenset({"db/cleanup.py"})
+MAY_DELETE = frozenset({"worker/publish.py", "db/cleanup.py", "db/load_payments.py"})
 PROJECT_PYTHON_DIRS = ("worker/", "pipeline/", "db/", "eval/", "generator/")
 
 
