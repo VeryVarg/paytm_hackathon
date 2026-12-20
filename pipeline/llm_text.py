@@ -6,6 +6,7 @@ provider error, leaves the card with its template text. The shop name and payer 
 """
 from __future__ import annotations
 
+import functools
 import hashlib
 import json
 import logging
@@ -286,6 +287,32 @@ def make_openai_fn(client: Any, model: str, secrets: Sequence[str], timeout_s: f
     return call
 
 
+IPV4_ONLY = "0.0.0.0"  # noqa: S104 - the address an outgoing socket binds to, not a listening server
+KEEP_ALIVE_S = 60.0    # keep the TLS connection to OpenAI open between cycles
+
+
+def openai_http_client(transport_factory: Callable[..., Any] | None = None) -> Any:
+    """An HTTP client for the OpenAI SDK that only uses IPv4.
+
+    On a machine without a working IPv6 route the default client waits about 12 s on the dead IPv6 address
+    before it falls back to IPv4. A socket bound to an IPv4 address never tries IPv6. Only this client is
+    affected: the database connection (libpq) and the browser are not.
+    """
+    import httpx2
+    import openai
+
+    factory = transport_factory or httpx2.HTTPTransport
+    limits = httpx2.Limits(max_connections=100, max_keepalive_connections=20, keepalive_expiry=KEEP_ALIVE_S)
+    return openai.DefaultHttpxClient(transport=factory(local_address=IPV4_ONLY, limits=limits))
+
+
+@functools.cache
+def shared_client(api_key: str) -> Any:
+    """One OpenAI client per key for the whole process, so later cycles reuse the open connection."""
+    from openai import OpenAI
+    return OpenAI(api_key=api_key, max_retries=0, http_client=openai_http_client())
+
+
 def build_rewriter(settings: Any, cache_path: str, stores: frozenset[str] | None) -> CardRewriter:
     """The rewriter the worker uses. With the LLM off or no key it is a pass-through that never calls."""
     options = LlmOptions(
@@ -294,8 +321,7 @@ def build_rewriter(settings: Any, cache_path: str, stores: frozenset[str] | None
     cache = TextCache(cache_path)
     if not settings.llm_enabled:
         return CardRewriter(options, cache, _never_called)
-    from openai import OpenAI
-    client = OpenAI(api_key=settings.openai_api_key, max_retries=0)
+    client = shared_client(settings.openai_api_key)
     return CardRewriter(options, cache, make_openai_fn(client, settings.llm_model, options.secrets,
                                                        settings.llm_timeout_s))
 

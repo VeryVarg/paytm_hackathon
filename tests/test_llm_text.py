@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import copy
 import json
+from pathlib import Path
 from typing import Any
 
 import cards
@@ -497,3 +498,41 @@ def test_an_unsafe_reply_from_rewrite_many_is_still_rejected_by_build_cards() ->
 
     assert out["A-0040"][0]["saw_evidence"] != "Sales rose 91% last week."
     assert len(log["rewrite_rejected"]) == 1
+
+
+# --- the OpenAI connection: IPv4 only, one client reused across cycles ----------------------------------------
+
+def test_the_openai_http_client_connects_over_ipv4_only() -> None:
+    import httpx2
+
+    seen: list[dict[str, Any]] = []
+
+    def transport_factory(**kwargs: Any) -> Any:
+        seen.append(kwargs)
+        return httpx2.HTTPTransport(**kwargs)
+
+    llm_text.openai_http_client(transport_factory=transport_factory)
+
+    assert seen[0]["local_address"] == "0.0.0.0"  # a socket bound to IPv4 cannot try the dead IPv6 route first
+
+
+def test_one_openai_client_is_reused_for_the_same_key() -> None:
+    first = llm_text.shared_client("key-one")
+
+    assert llm_text.shared_client("key-one") is first
+    assert llm_text.shared_client("key-two") is not first
+
+
+def test_build_rewriter_asks_the_shared_client_instead_of_making_a_new_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from worker.config import load_settings
+
+    asked: list[str] = []
+    monkeypatch.setattr(llm_text, "shared_client", lambda key: asked.append(key) or object())
+    settings = load_settings({"DATABASE_URL": "x", "OPENAI_API_KEY": "sk-test"}, require_database=True)
+
+    rewriter = llm_text.build_rewriter(settings, str(tmp_path / "t.duckdb"), None)
+    rewriter.close()
+
+    assert asked == ["sk-test"]
