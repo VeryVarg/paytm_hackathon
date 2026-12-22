@@ -61,7 +61,7 @@ If the AI goes down, the page keeps working.
 ## Under the hood
 
 ```mermaid
-flowchart LR
+flowchart TD
     A[(payments<br/>Supabase Postgres)] -- LISTEN / NOTIFY --> B[Python worker<br/>DuckDB]
     B -- facts only --> C[OpenAI]
     C -- wording --> D{Number check}
